@@ -4,18 +4,23 @@
 //! flight. The name of the file gives the reason for the flight and its
 //! distance with at most 5 turnpoints. GPS jumps make this distance too large.
 //!
-//! The files contain no names of persons, aircraft registrations, competition
-//! IDs, or serial numbers. The position records (`B`) are unchanged. The
-//! comments (`L`) and the signature (`G`) are removed. Many loggers write
-//! personal data into comments, also in an encoded form.
+//! The TOML file with the same name links to the published flight, or to the
+//! results of the competition day. It also has the distances from WeGlide.
+//!
+//! The IGC files contain no names of persons, aircraft registrations,
+//! competition IDs, or serial numbers. The position records (`B`) are
+//! unchanged. The comments (`L`) and the signature (`G`) are removed. Many
+//! loggers write personal data into comments, also in an encoded form.
 
 use aeroscore::{ContestOptimizer, Fix, Route, RoutePoint};
 use claims::assert_le;
 use flate2::read::GzDecoder;
-use igcfile::{HValue, Policy, Reader, Record};
+use igcfile::{BRecord, HValue, Line, Policy, Reader, Record};
 use insta::{assert_snapshot, glob};
+use jiff::Timestamp;
+use serde::Deserialize;
 use std::fmt::Write;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
@@ -47,34 +52,36 @@ const DISTANCES: [(&str, [f64; 2]); 15] = [
 /// Each of the two algorithms can lose approximately 5 mm.
 const TOLERANCE: f64 = 0.01;
 
-fn records(path: &Path) -> impl Iterator<Item = Record> {
+fn lines(path: &Path) -> impl Iterator<Item = Line> {
     let mut content = Vec::new();
     let mut decoder = GzDecoder::new(File::open(path).unwrap());
     decoder.read_to_end(&mut content).unwrap();
-    Reader::new(content, Policy::lenient()).map(|line| line.unwrap().record)
+    Reader::new(content, Policy::lenient()).map(Result::unwrap)
 }
 
-/// Returns the valid fixes of a flight in the order of the file.
+/// Returns the valid fixes of a flight with their times, in the order of the
+/// file.
 ///
 /// The altitude is the pressure altitude. A file without pressure altitudes
 /// contains only zeros for them. The altitude is then the GNSS altitude.
-fn fixes(path: &Path) -> Vec<Fix> {
-    let fixes: Vec<_> = records(path)
-        .filter_map(|record| match record {
-            Record::B(fix) if fix.valid => Some(fix),
+fn fixes(path: &Path) -> Vec<(Timestamp, Fix)> {
+    let fixes: Vec<(Timestamp, BRecord)> = lines(path)
+        .filter_map(|line| match line.record {
+            Record::B(fix) if fix.valid => Some((line.timestamp.unwrap().try_into().unwrap(), fix)),
             _ => None,
         })
         .collect();
-    let has_pressure_altitude = fixes.iter().any(|fix| fix.pressure_altitude != 0);
+    let has_pressure_altitude = fixes.iter().any(|(_, fix)| fix.pressure_altitude != 0);
     fixes
-        .iter()
-        .map(|fix| {
+        .into_iter()
+        .map(|(time, fix)| {
             let altitude = if has_pressure_altitude {
                 fix.pressure_altitude
             } else {
                 fix.gnss_altitude
             };
-            Fix::new(fix.lat(), fix.lon(), altitude.into()).unwrap()
+            let fix = Fix::new(fix.lat(), fix.lon(), altitude.into()).unwrap();
+            (time, fix)
         })
         .collect()
 }
@@ -113,7 +120,7 @@ fn describe(routes: &[Route; 2]) -> String {
 fn complete_flights() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
-        for fix in fixes(path) {
+        for (_, fix) in fixes(path) {
             optimizer.push(fix);
         }
         let routes = solve(&mut optimizer);
@@ -128,12 +135,76 @@ fn complete_flights() {
 fn flights_in_progress() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
-        for fix in fixes(path) {
+        for (_, fix) in fixes(path) {
             optimizer.push(fix);
             optimizer.solve();
         }
         assert_distances(path, &solve(&mut optimizer));
     });
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    weglide: Option<WeGlide>,
+}
+
+/// The result that WeGlide publishes for a flight.
+#[derive(Deserialize)]
+struct WeGlide {
+    /// The start of the section without engine or tow.
+    start: Timestamp,
+    /// The end of this section. A fix at this time is not a part of it.
+    end: Timestamp,
+    /// The distance with at most 5 turnpoints.
+    free_km: f64,
+    /// The distance with at most 3 turnpoints.
+    ///
+    /// WeGlide publishes it only if free distance gives the best DMSt score of
+    /// the flight.
+    dmst_free_km: Option<f64>,
+}
+
+/// Returns `true` if a fix is more than one degree away from the last one.
+fn is_gps_jump(last: &Fix, fix: &Fix) -> bool {
+    let latitude = fix.latitude() - last.latitude();
+    let longitude = fix.longitude() - last.longitude();
+    latitude.abs() > 1. || longitude.abs() > 1.
+}
+
+/// Compares the results with the distances from WeGlide.
+///
+/// WeGlide selects the route in a flat projection, so the best route can be
+/// longer. It also removes GPS jumps, so this test does the same.
+#[test]
+fn weglide_distances() {
+    let mut table = String::from("turnpoints  WeGlide km  aeroscore km  flight\n");
+    glob!("flights/*.toml", |path| {
+        let metadata: Metadata = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let Some(weglide) = metadata.weglide else {
+            return;
+        };
+
+        let mut optimizer = ContestOptimizer::new();
+        let mut last: Option<Fix> = None;
+        for (time, fix) in fixes(&path.with_extension("igc.gz")) {
+            let is_jump = last.is_some_and(|last| is_gps_jump(&last, &fix));
+            if (weglide.start..weglide.end).contains(&time) && !is_jump {
+                optimizer.push(fix);
+                last = Some(fix);
+            }
+        }
+
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let [five, three] = solve(&mut optimizer).map(|route| route.distance() / 1000.);
+        let row = |turnpoints, weglide, aeroscore| {
+            format!("{turnpoints:10}  {weglide:10.2}  {aeroscore:12.2}  {name}\n")
+        };
+        table += &row(5, weglide.free_km, five);
+        if let Some(distance) = weglide.dmst_free_km {
+            table += &row(3, distance, three);
+        }
+    });
+    assert_snapshot!(table);
 }
 
 fn has_personal_data(record: &Record) -> bool {
@@ -156,9 +227,9 @@ fn has_personal_data(record: &Record) -> bool {
 
 #[test]
 fn no_personal_data() {
-    // Includes files with a wrong extension
-    glob!("flights/*", |path| {
-        for record in records(path) {
+    // Includes IGC files without compression
+    glob!("flights/*.igc*", |path| {
+        for Line { record, .. } in lines(path) {
             assert!(!has_personal_data(&record), "{path:?}: {record:?}");
         }
     });

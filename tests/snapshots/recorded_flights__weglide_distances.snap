@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: table
+---
+turnpoints  WeGlide km  aeroscore km  flight
+         5     1580.06       1580.07  altitude-rule-1605km
+         5      708.75        708.75  altitude-rule-709km
+         5      443.53        443.54  gps-jump-1632km
+         5      314.37        314.37  gps-jump-6277km
+         5      511.91        511.91  landout-512km
+         3      361.76        361.76  landout-512km
+         5       37.97         37.97  local-40km
+         5      405.56        405.56  mountains-407km
+         5      440.31        440.31  no-pressure-altitude-440km
+         5      991.09        992.49  thermals-1023km
+         5      764.76        765.10  triangle-776km
+         5     1186.80       1186.77  wave-1189km
+         5      203.03        203.03  wave-210km
+         5     2885.33       2885.33  wave-2885km
