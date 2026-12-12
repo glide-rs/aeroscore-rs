@@ -12,7 +12,7 @@
 //! unchanged. The comments (`L`) and the signature (`G`) are removed. Many
 //! loggers write personal data into comments, also in an encoded form.
 
-use aeroscore::{ContestOptimizer, Fix, Route, RoutePoint};
+use aeroscore::{ContestOptimizer, Fix, OutAndReturn, Route, RoutePoint, Triangle};
 use claims::assert_le;
 use common::{fixes, lines};
 use igcfile::{HValue, Line, Record};
@@ -48,38 +48,93 @@ const DISTANCES: [(&str, [f64; 2]); 15] = [
     ("gps-jump-6277km", [6_276_936.447, 6_227_479.772]),
 ];
 
+/// The name of each flight, and the distances in meters of its largest FAI
+/// triangle and of its best out-and-return.
+///
+/// These distances also come from a different algorithm.
+const CLOSED_DISTANCES: [(&str, [f64; 2]); 15] = [
+    ("local-40km", [31_933.486, 21_851.159]),
+    ("wave-210km", [98_770.841, 75_268.952]),
+    ("mountains-407km", [306_149.003, 241_942.482]),
+    ("no-pressure-altitude-440km", [21_116.177, 158_709.194]),
+    ("landout-512km", [24_406.981, 182_949.991]),
+    ("slow-logger-528km", [502_586.813, 349_207.570]),
+    ("altitude-rule-592km", [349_782.257, 317_544.746]),
+    ("altitude-rule-709km", [360_947.824, 287_540.937]),
+    ("triangle-776km", [757_710.802, 608_816.297]),
+    ("thermals-1023km", [206_234.875, 834_494.137]),
+    ("wave-1189km", [19_716.237, 193_090.351]),
+    ("altitude-rule-1605km", [7_842.625, 68_036.829]),
+    ("gps-jump-1632km", [448_888.938, 1_174_765.588]),
+    ("wave-2885km", [94_778.568, 1_040_272.719]),
+    ("gps-jump-6277km", [268_861.670, 6_097_432.061]),
+];
+
 /// The largest permitted difference in meters.
 ///
 /// Each of the two algorithms can lose approximately 5 mm.
 const TOLERANCE: f64 = 0.01;
 
-/// Returns the best routes with at most 5 and at most 3 turnpoints.
-fn solve(optimizer: &mut ContestOptimizer) -> [Route; 2] {
-    let routes = optimizer.solve();
-    [routes.free_5_turnpoints, routes.free_3_turnpoints].map(Option::unwrap)
+/// The largest permitted difference in meters for triangles.
+const TRIANGLE_TOLERANCE: f64 = 1.;
+
+/// The best routes of a flight. All recorded flights have a triangle.
+struct BestRoutes {
+    /// The best routes with at most 5 and at most 3 turnpoints.
+    free: [Route; 2],
+    triangle: Triangle,
+    out_and_return: OutAndReturn,
 }
 
-#[track_caller]
-fn assert_distances(path: &Path, routes: &[Route; 2]) {
-    let file_name = path.file_name().unwrap().to_str().unwrap();
-    let name = file_name.strip_suffix(".igc.gz").unwrap();
-    let (_, distances) = DISTANCES.iter().find(|flight| flight.0 == name).unwrap();
-    for (route, expected) in routes.iter().zip(distances) {
-        assert_le!((route.distance() - expected).abs(), TOLERANCE, "{name}");
+fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
+    let routes = optimizer.solve();
+    BestRoutes {
+        free: [routes.free_5_turnpoints, routes.free_3_turnpoints].map(Option::unwrap),
+        triangle: routes.triangle.unwrap(),
+        out_and_return: routes.out_and_return.unwrap(),
     }
 }
 
-fn describe(routes: &[Route; 2]) -> String {
+#[track_caller]
+fn assert_distances(path: &Path, routes: &BestRoutes) {
+    let file_name = path.file_name().unwrap().to_str().unwrap();
+    let name = file_name.strip_suffix(".igc.gz").unwrap();
+    let (_, distances) = DISTANCES.iter().find(|flight| flight.0 == name).unwrap();
+    for (route, expected) in routes.free.iter().zip(distances) {
+        assert_le!((route.distance() - expected).abs(), TOLERANCE, "{name}");
+    }
+
+    let mut flights = CLOSED_DISTANCES.iter();
+    let (_, [triangle, out_and_return]) = flights.find(|flight| flight.0 == name).unwrap();
+    let difference = (routes.triangle.distance() - triangle).abs();
+    assert_le!(difference, TRIANGLE_TOLERANCE, "{name}");
+    let difference = (routes.out_and_return.distance() - out_and_return).abs();
+    assert_le!(difference, TOLERANCE, "{name}");
+}
+
+fn describe(routes: &BestRoutes) -> String {
     let mut text = String::new();
-    for (turnpoints, route) in [5, 3].iter().zip(routes) {
-        let distance = route.distance() / 1000.;
-        writeln!(text, "{turnpoints} turnpoints: {distance:.2} km").unwrap();
-        for RoutePoint { index, fix } in route.points() {
+    let mut add_route = |name: &str, distance: f64, points: &[RoutePoint]| {
+        writeln!(text, "{name}: {:.2} km", distance / 1000.).unwrap();
+        for RoutePoint { index, fix } in points {
             let (latitude, longitude, altitude) = (fix.latitude(), fix.longitude(), fix.altitude());
             let position = format!("{latitude:9.5}  {longitude:10.5}");
             writeln!(text, "  fix {index:5}  {position}  {altitude:5} m").unwrap();
         }
-    }
+    };
+
+    let [five, three] = &routes.free;
+    add_route("5 turnpoints", five.distance(), five.points());
+    add_route("3 turnpoints", three.distance(), three.points());
+
+    let triangle = &routes.triangle;
+    let [a, b, c] = *triangle.turnpoints();
+    let points = [triangle.start(), a, b, c, triangle.finish()];
+    add_route("FAI triangle", triangle.distance(), &points);
+
+    let route = &routes.out_and_return;
+    let points = [route.start(), route.turnpoint(), route.finish()];
+    add_route("out-and-return", route.distance(), &points);
     text
 }
 
@@ -129,6 +184,10 @@ struct WeGlide {
     /// WeGlide publishes it only if free distance gives the best DMSt score of
     /// the flight.
     dmst_free_km: Option<f64>,
+    /// The perimeter of the largest FAI triangle.
+    triangle_km: Option<f64>,
+    /// The distance of the best out-and-return.
+    out_and_return_km: Option<f64>,
 }
 
 /// Returns `true` if a fix is more than one degree away from the last one.
@@ -141,10 +200,11 @@ fn is_gps_jump(last: &Fix, fix: &Fix) -> bool {
 /// Compares the results with the distances from WeGlide.
 ///
 /// WeGlide selects the route in a flat projection, so the best route can be
-/// longer. It also removes GPS jumps, so this test does the same.
+/// longer. It also removes GPS jumps, so this test does the same. For an
+/// out-and-return, it can select another finish.
 #[test]
 fn weglide_distances() {
-    let mut table = String::from("turnpoints  WeGlide km  aeroscore km  flight\n");
+    let mut table = String::from("route           WeGlide km  aeroscore km  flight\n");
     glob!("flights/*.toml", |path| {
         let metadata: Metadata = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         let Some(weglide) = metadata.weglide else {
@@ -162,13 +222,26 @@ fn weglide_distances() {
         }
 
         let name = path.file_stem().unwrap().to_str().unwrap();
-        let [five, three] = solve(&mut optimizer).map(|route| route.distance() / 1000.);
-        let row = |turnpoints, weglide, aeroscore| {
-            format!("{turnpoints:10}  {weglide:10.2}  {aeroscore:12.2}  {name}\n")
-        };
-        table += &row(5, weglide.free_km, five);
-        if let Some(distance) = weglide.dmst_free_km {
-            table += &row(3, distance, three);
+        let routes = solve(&mut optimizer);
+        let [five, three] = &routes.free;
+        for (route, weglide, aeroscore) in [
+            ("5 turnpoints", Some(weglide.free_km), five.distance()),
+            ("3 turnpoints", weglide.dmst_free_km, three.distance()),
+            (
+                "FAI triangle",
+                weglide.triangle_km,
+                routes.triangle.distance(),
+            ),
+            (
+                "out-and-return",
+                weglide.out_and_return_km,
+                routes.out_and_return.distance(),
+            ),
+        ] {
+            if let Some(weglide) = weglide {
+                let aeroscore = aeroscore / 1000.;
+                table += &format!("{route:14}  {weglide:10.2}  {aeroscore:12.2}  {name}\n");
+            }
         }
     });
     assert_snapshot!(table);
