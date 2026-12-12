@@ -2,7 +2,7 @@ use super::rows::Tuning;
 use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::oracle::Oracle;
-use crate::testing::{Rng, fix, traces, wrap_longitude};
+use crate::testing::{Rng, fix, near_ties, traces, wrap_longitude};
 use claims::assert_le;
 
 /// The largest permitted error in meters.
@@ -212,8 +212,8 @@ fn bounds_limit_the_work() {
     for (name, fixes, steps_per_fix) in [
         ("wait", traces::wait(54_000), 2),
         ("straight glide", traces::straight_glide(54_000), 2),
-        ("wave", traces::wave(2_500), 6_000),
-        ("zigzag", traces::zigzag(2_500), 200),
+        ("wave", near_ties::wave(2_500), 6_000),
+        ("zigzag", near_ties::zigzag(2_500), 200),
     ] {
         let mut optimizer = FreeDistance::new();
         let mut steps = 0;
