@@ -14,15 +14,16 @@
 
 use aeroscore::{ContestOptimizer, Fix, Route, RoutePoint};
 use claims::assert_le;
-use flate2::read::GzDecoder;
-use igcfile::{BRecord, HValue, Line, Policy, Reader, Record};
+use common::{fixes, lines};
+use igcfile::{HValue, Line, Record};
 use insta::{assert_snapshot, glob};
 use jiff::Timestamp;
 use serde::Deserialize;
 use std::fmt::Write;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::Path;
+
+mod common;
 
 /// The name of each flight, and the distances in meters of its best routes with
 /// at most 5 and at most 3 turnpoints.
@@ -51,40 +52,6 @@ const DISTANCES: [(&str, [f64; 2]); 15] = [
 ///
 /// Each of the two algorithms can lose approximately 5 mm.
 const TOLERANCE: f64 = 0.01;
-
-fn lines(path: &Path) -> impl Iterator<Item = Line> {
-    let mut content = Vec::new();
-    let mut decoder = GzDecoder::new(File::open(path).unwrap());
-    decoder.read_to_end(&mut content).unwrap();
-    Reader::new(content, Policy::lenient()).map(Result::unwrap)
-}
-
-/// Returns the valid fixes of a flight with their times, in the order of the
-/// file.
-///
-/// The altitude is the pressure altitude. A file without pressure altitudes
-/// contains only zeros for them. The altitude is then the GNSS altitude.
-fn fixes(path: &Path) -> Vec<(Timestamp, Fix)> {
-    let fixes: Vec<(Timestamp, BRecord)> = lines(path)
-        .filter_map(|line| match line.record {
-            Record::B(fix) if fix.valid => Some((line.timestamp.unwrap().try_into().unwrap(), fix)),
-            _ => None,
-        })
-        .collect();
-    let has_pressure_altitude = fixes.iter().any(|(_, fix)| fix.pressure_altitude != 0);
-    fixes
-        .into_iter()
-        .map(|(time, fix)| {
-            let altitude = if has_pressure_altitude {
-                fix.pressure_altitude
-            } else {
-                fix.gnss_altitude
-            };
-            let fix = Fix::new(fix.lat(), fix.lon(), altitude.into()).unwrap();
-            (time, fix)
-        })
-        .collect()
-}
 
 /// Returns the best routes with at most 5 and at most 3 turnpoints.
 fn solve(optimizer: &mut ContestOptimizer) -> [Route; 2] {
