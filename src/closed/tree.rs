@@ -495,6 +495,7 @@ impl Tree {
     /// the chord. Three times the difference for `longest_leg` is thus enough
     /// for the three legs.
     #[inline]
+    #[cfg_attr(not(test), expect(dead_code, reason = "no search for triangles yet"))]
     pub fn max_perimeter_by_radius(&self, nodes: [&Node; 3], longest_leg: f64) -> f64 {
         let chords = (3. * self.sum_of_squared_chords(nodes)).sqrt();
         chords + 3. * (max_distance(longest_leg) - longest_leg + 2. * PADDING)
