@@ -14,6 +14,10 @@ pub struct Trace {
     ellipsoid: Ellipsoid,
     fixes: Vec<Fix>,
     positions: Vec<Position>,
+    /// The first fix in each run of identical coordinates.
+    places: Vec<usize>,
+    /// The last end and distance in meters for each start place.
+    distances: Vec<(usize, f64)>,
     /// The lowest altitude from the first fix to each fix in meters.
     lowest: Vec<i32>,
     /// The length of the track from the first fix to each fix in meters.
@@ -27,6 +31,8 @@ impl Trace {
             ellipsoid: Ellipsoid::wgs84(),
             fixes: Vec::new(),
             positions: Vec::new(),
+            places: Vec::new(),
+            distances: Vec::new(),
             lowest: Vec::new(),
             track: Vec::new(),
             slope: NEAR_SLOPE,
@@ -47,6 +53,19 @@ impl Trace {
             ),
             _ => (fix.altitude(), 0.),
         };
+
+        // A logger can repeat a position many times before takeoff. These
+        // fixes share distances even when they have different altitudes.
+        let place = if let Some(last) = self.fixes.last()
+            && last.latitude().to_bits() == fix.latitude().to_bits()
+            && last.longitude().to_bits() == fix.longitude().to_bits()
+        {
+            self.places[self.len() - 1]
+        } else {
+            self.len()
+        };
+        self.places.push(place);
+        self.distances.push((usize::MAX, 0.));
         self.fixes.push(fix);
         self.positions.push(position);
         self.lowest.push(lowest);
@@ -80,6 +99,18 @@ impl Trace {
         self.ellipsoid.distance(&self.fixes[a], &self.fixes[b])
     }
 
+    /// Searches with different numbers of legs often need the same last leg.
+    pub fn cached_distance(&mut self, a: usize, b: usize) -> f64 {
+        let (start, end) = (self.places[a], self.places[b]);
+        let (previous, distance) = self.distances[start];
+        if previous == end {
+            return distance;
+        }
+        let distance = self.distance(start, end);
+        self.distances[start] = (end, distance);
+        distance
+    }
+
     /// Returns the distance bound for two fixes in meters.
     ///
     /// This is an upper bound for [`Self::distance()`] that needs no geodesic
@@ -98,5 +129,33 @@ impl Trace {
     /// fixes if all of them are above it.
     pub fn first_valid_start(&self, ceiling: i32) -> usize {
         self.lowest.partition_point(|&lowest| lowest > ceiling)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::fix;
+
+    #[test]
+    fn distances_with_repeated_positions() {
+        let mut trace = Trace::new();
+        for fix in [
+            fix(50., 6., 1500),
+            fix(50., 6., 400),
+            fix(50., 7., 600),
+            fix(50., 7., 700),
+            fix(50.000_000_001, 7., 700),
+        ] {
+            trace.push(fix);
+        }
+        for end in [0, 2, 3, 4, 2] {
+            for start in [0, 1] {
+                assert_eq!(
+                    trace.cached_distance(start, end),
+                    trace.distance(start, end)
+                );
+            }
+        }
     }
 }

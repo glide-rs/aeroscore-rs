@@ -400,7 +400,7 @@ impl FreeDistance {
         let ceiling = rules::max_start_altitude(self.trace.altitude(fix));
         self.earliest_start = self.trace.first_valid_start(ceiling);
 
-        let direct = self.trace.distance(0, fix);
+        let direct = self.trace.cached_distance(0, fix);
         let prefix = |i| Path::at(0).extend(i, fix, direct).into();
         self.prefixes.push(std::array::from_fn(prefix));
         self.summaries.push(Summary::default());
@@ -412,7 +412,7 @@ impl FreeDistance {
             return true;
         }
         let start = self.earliest_start;
-        let distance = self.trace.distance(start, fix);
+        let distance = self.trace.cached_distance(start, fix);
         for turnpoints in [Turnpoints::Three, Turnpoints::Five] {
             let path = Path::at(start).extend(turnpoints.legs() - 1, fix, distance);
             self.consider(fix, turnpoints, path);
@@ -545,7 +545,7 @@ impl FreeDistance {
         {
             let path = self.path(turnpoint, legs - 1);
             if self.is_valid(&path, ceiling) {
-                let distance = self.trace.distance(turnpoint, end);
+                let distance = self.trace.cached_distance(turnpoint, end);
                 search.offer(path.extend(legs - 1, end, distance));
             }
         }
@@ -641,7 +641,7 @@ impl FreeDistance {
     fn examine_fix(&mut self, fix: usize, search: &mut Search) -> Option<Search> {
         let legs = search.legs - 1;
         let ceiling = search.ceiling;
-        let distance = self.trace.distance(fix, search.end);
+        let distance = self.trace.cached_distance(fix, search.end);
         let path = self.path(fix, legs);
         if path.length + distance <= search.length {
             return None;
@@ -841,11 +841,12 @@ impl FreeDistance {
     /// Moves the start of a path to the earliest valid start.
     ///
     /// Returns `None` if this start is after the second fix of the path.
-    fn with_valid_start(&self, path: Path) -> Option<Path> {
+    fn with_valid_start(&mut self, path: Path) -> Option<Path> {
         let start = self.earliest_start;
         let next = path.second();
         (start <= next).then(|| {
-            let change = self.trace.distance(start, next) - self.trace.distance(path.start(), next);
+            let change = self.trace.cached_distance(start, next)
+                - self.trace.cached_distance(path.start(), next);
             path.with_start(start, change)
         })
     }
