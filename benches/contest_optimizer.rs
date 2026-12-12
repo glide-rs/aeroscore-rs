@@ -5,7 +5,7 @@
 //! - *from scratch*: one calculation after the last fix
 //! - *one fix at a time*: a calculation after each fix, as during a flight
 //!
-//! All benchmarks together need approximately 7 minutes. A filter selects some
+//! All benchmarks together need approximately 9 minutes. A filter selects some
 //! of them:
 //!
 //! ```text
@@ -22,6 +22,8 @@ use std::path::Path;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../src/testing/local_flights.rs"]
+mod local_flights;
 #[path = "../src/testing/near_ties.rs"]
 mod near_ties;
 
@@ -98,5 +100,14 @@ fn near_ties(c: &mut Criterion) {
     measure(c, "near-tie zigzag", &near_ties::zigzag(2_000, 1_500));
 }
 
-criterion_group!(benches, recorded_flights, near_ties);
+/// Measures one hour on the ground and one hour of repeated circles.
+fn local_flights(c: &mut Criterion) {
+    measure(c, "local wait", &local_flights::wait(3_600));
+    for radius in [150, 1_000, 5_000] {
+        let fixes = local_flights::laps(3_600, f64::from(radius));
+        measure(c, &format!("local laps {radius} m"), &fixes);
+    }
+}
+
+criterion_group!(benches, recorded_flights, near_ties, local_flights);
 criterion_main!(benches);

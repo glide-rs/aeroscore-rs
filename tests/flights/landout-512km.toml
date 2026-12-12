@@ -4,3 +4,5 @@ start = "2026-10-22T09:25:25Z"
 end = "2026-10-22T15:16:33Z"
 free_km = 511.91
 dmst_free_km = 361.76
+triangle_km = 24.41
+out_and_return_km = 182.95

@@ -63,6 +63,13 @@ impl Position {
         (x * x + y * y + z * z).sqrt()
     }
 
+    /// Returns the coordinate along an axis through the center of the earth.
+    ///
+    /// `axis` is the unit vector of its direction.
+    pub fn along(self, axis: [f64; 3]) -> f64 {
+        self.0[0] * axis[0] + self.0[1] * axis[1] + self.0[2] * axis[2]
+    }
+
     /// Returns the position at the fraction `t` of the chord to `other`.
     #[inline]
     pub fn interpolate(self, other: Self, t: f64) -> Self {

@@ -3,6 +3,8 @@ url = "https://www.weglide.org/flight/203946"
 start = "2022-08-08T11:20:40Z"
 end = "2022-08-08T15:15:56Z"
 free_km = 443.53
+triangle_km = 392.97
+out_and_return_km = 362.83
 
 [soaringspot]
 url = "https://www.soaringspot.com/en_gb/teutorace-22-oerlinghausen-2022/results/double-seater/task-8-on-2022-08-08/daily"

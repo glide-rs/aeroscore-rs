@@ -3,3 +3,5 @@ url = "https://www.weglide.org/flight/358438"
 start = "2024-01-09T12:52:10Z"
 end = "2024-01-09T14:00:34Z"
 free_km = 37.97
+triangle_km = 27.76
+out_and_return_km = 18.82

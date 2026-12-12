@@ -1,7 +1,11 @@
 use crate::Fix;
+use crate::closed::ClosedRoutes;
 use crate::free::{FreeDistance, Turnpoints};
 
-/// Finds the best free distance routes of a flight while it is in progress.
+/// Finds the best contest routes of a flight while it is in progress.
+///
+/// These are the best free distance routes, the largest FAI triangle, and the
+/// best out-and-return.
 ///
 /// Add each new fix with [`push()`](Self::push), in time order. The optimizer
 /// keeps its results between calls. A calculation after each fix usually needs
@@ -15,21 +19,51 @@ use crate::free::{FreeDistance, Turnpoints};
 /// # Rules
 ///
 /// - A route has a start, turnpoints, and a finish. They are recorded fixes in
-///   time order. The number of turnpoints is limited. [`Routes`] contains the
-///   best route for each limit.
+///   time order.
 /// - **1000 m rule:** The altitude of the start must be lower than the altitude
 ///   of the finish plus 1000 m.
 /// - Distances are geodesics on the WGS84 ellipsoid. A geodesic is the shortest
 ///   line on its surface.
 ///
-/// The best route is the one with the greatest distance that obeys these rules.
+/// ## Free distance
+///
+/// The distance is the sum of the distances between consecutive points. The
+/// number of turnpoints is limited. [`Routes`] contains the route with the
+/// greatest distance for each limit.
+///
+/// ## Closed routes
+///
+/// The finish of an FAI triangle and of an out-and-return is at most 1,000 m
+/// away from the start. This gap does not reduce the distance.
+///
+/// - **FAI triangle:** The route has three turnpoints. The distance is the
+///   perimeter of the triangle between them, so the start can be on a leg. The
+///   shortest leg has at least 28 % of the perimeter. From a perimeter of
+///   500 km, it is also sufficient that the shortest leg has at least 25 % and
+///   the longest leg at most 45 %. The best triangle has the greatest
+///   perimeter.
+/// - **Out-and-return:** The route has one turnpoint. The best route has the
+///   longest leg from the start to the turnpoint. Its finish is the one with
+///   the shortest leg back from the turnpoint. The distance is two times the
+///   longer leg.
+///
+/// The distance of the out-and-return can become up to 2 km smaller after a new
+/// fix, because the new finish can have a shorter leg back. If several legs to
+/// a turnpoint have exactly the same greatest length, the optimizer can return
+/// any of these routes. Their distances can also differ by up to 2 km, and the
+/// result can depend on when the calculations occur.
 ///
 /// # Accuracy, time, and memory
 ///
-/// The distances of a [final](Solution::Final) result are within 1 m of the
-/// greatest possible distances. A contest server can give a different result,
-/// for example if it uses another altitude source or selects the route in a
-/// flat projection.
+/// The free distances and the perimeter of the triangle in a
+/// [final](Solution::Final) result are within 1 m of the greatest possible
+/// values. The same applies to the leg from the start to the turnpoint of the
+/// out-and-return.
+///
+/// A contest server can give a different result, for example if it uses another
+/// altitude source or selects the route in a flat projection. WeGlide can give
+/// up to approximately 2 km more for an out-and-return, because it sometimes
+/// selects a finish with a longer leg back.
 ///
 /// The calculation time depends on the flight and has no fixed limit. A
 /// recorded flight of 10 hours with one fix for each second usually needs 1 to
@@ -59,6 +93,7 @@ use crate::free::{FreeDistance, Turnpoints};
 /// # }
 /// ```
 pub struct ContestOptimizer {
+    closed: ClosedRoutes,
     free: FreeDistance,
 }
 
@@ -66,6 +101,7 @@ impl ContestOptimizer {
     /// Creates an optimizer for a flight without fixes.
     pub fn new() -> Self {
         Self {
+            closed: ClosedRoutes::new(),
             free: FreeDistance::new(),
         }
     }
@@ -78,6 +114,7 @@ impl ContestOptimizer {
     /// more than 2,000 km from the first fix of the flight. The optimizer then
     /// updates stored values.
     pub fn push(&mut self, fix: Fix) {
+        self.closed.push(fix);
         self.free.push(fix);
     }
 
@@ -85,8 +122,8 @@ impl ContestOptimizer {
     ///
     /// This function blocks until the calculation is complete.
     pub fn solve(&mut self) -> Routes {
-        while !self.free.is_final() {
-            self.free.step();
+        while !self.is_final() {
+            self.step();
         }
         self.routes()
     }
@@ -127,34 +164,76 @@ impl ContestOptimizer {
     /// # }
     /// ```
     pub fn solve_while(&mut self, mut keep_going: impl FnMut() -> bool) -> Solution {
-        while !self.free.is_final() {
+        while !self.is_final() {
             if !keep_going() {
                 return Solution::Interim(self.routes());
             }
-            self.free.step();
+            self.step();
         }
         Solution::Final(self.routes())
+    }
+
+    fn is_final(&self) -> bool {
+        self.closed.is_final() && self.free.is_final()
+    }
+
+    /// Does one small part of the calculation.
+    ///
+    /// The closed routes usually need much less time than the free distance, so
+    /// they come first.
+    fn step(&mut self) {
+        if self.closed.is_final() {
+            self.free.step();
+        } else {
+            self.closed.step();
+        }
     }
 
     fn routes(&self) -> Routes {
         Routes {
             free_5_turnpoints: self.route(Turnpoints::Five),
             free_3_turnpoints: self.route(Turnpoints::Three),
+            triangle: self.triangle(),
+            out_and_return: self.out_and_return(),
         }
     }
 
+    fn triangle(&self) -> Option<Triangle> {
+        let (distance, indices) = self.closed.triangle()?;
+        let [start, a, b, c, finish] = indices.map(|index| self.point(index));
+        Some(Triangle {
+            distance,
+            start,
+            turnpoints: [a, b, c],
+            finish,
+        })
+    }
+
+    fn out_and_return(&self) -> Option<OutAndReturn> {
+        if self.free.fixes().is_empty() {
+            return None;
+        }
+        let (distance, indices) = self.closed.out_and_return();
+        let [start, turnpoint, finish] = indices.map(|index| self.point(index));
+        Some(OutAndReturn {
+            distance,
+            start,
+            turnpoint,
+            finish,
+        })
+    }
+
+    fn point(&self, index: usize) -> RoutePoint {
+        let fix = self.free.fixes()[index];
+        RoutePoint { index, fix }
+    }
+
     fn route(&self, turnpoints: Turnpoints) -> Option<Route> {
-        let fixes = self.free.fixes();
-        if fixes.is_empty() {
+        if self.free.fixes().is_empty() {
             return None;
         }
         let (distance, indices) = self.free.longest(turnpoints);
-        let mut points: Vec<_> = indices
-            .map(|index| RoutePoint {
-                index,
-                fix: fixes[index],
-            })
-            .collect();
+        let mut points: Vec<_> = indices.map(|index| self.point(index)).collect();
         points.dedup_by_key(|point| point.index);
         Some(Route { distance, points })
     }
@@ -173,25 +252,37 @@ pub enum Solution {
     Final(Routes),
     /// The best known routes.
     ///
-    /// They obey all rules, but longer routes can exist.
+    /// They obey all rules, but better routes can exist. The out-and-return can
+    /// have a finish that does not give the shortest leg back.
     Interim(Routes),
 }
 
-/// The best free distance routes of a flight.
-///
-/// A route is `None` only if the flight has no fixes.
+/// The best routes of a flight.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Routes {
     /// The best route with at most 5 turnpoints between the start and the
     /// finish, as in WeGlide Free and OLC Classic.
+    ///
+    /// `None` only if the flight has no fixes.
     pub free_5_turnpoints: Option<Route>,
     /// The best route with at most 3 turnpoints between the start and the
     /// finish, as in the DMSt.
+    ///
+    /// `None` only if the flight has no fixes.
     pub free_3_turnpoints: Option<Route>,
+    /// The largest FAI triangle.
+    ///
+    /// `None` if the flight has no valid triangle. A triangle with a perimeter
+    /// below 1 m can also be missing.
+    pub triangle: Option<Triangle>,
+    /// The best out-and-return.
+    ///
+    /// `None` only if the flight has no fixes.
+    pub out_and_return: Option<OutAndReturn>,
 }
 
-/// A route that obeys the [rules](ContestOptimizer#rules) of
+/// A free distance route that obeys the [rules](ContestOptimizer#rules) of
 /// [`ContestOptimizer`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
@@ -215,7 +306,80 @@ impl Route {
     }
 }
 
-/// A start, turnpoint, or finish of a [`Route`].
+/// An FAI triangle that obeys the [rules](ContestOptimizer#closed-routes) of
+/// [`ContestOptimizer`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Triangle {
+    distance: f64,
+    start: RoutePoint,
+    turnpoints: [RoutePoint; 3],
+    finish: RoutePoint,
+}
+
+impl Triangle {
+    /// Returns the perimeter of the triangle in meters.
+    ///
+    /// This is the sum of the three distances between the turnpoints. The start
+    /// and the finish have no effect on it.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Returns the start, which can be the same fix as the first turnpoint.
+    pub fn start(&self) -> RoutePoint {
+        self.start
+    }
+
+    /// Returns the corners of the triangle in time order.
+    ///
+    /// They are three different fixes.
+    pub fn turnpoints(&self) -> &[RoutePoint; 3] {
+        &self.turnpoints
+    }
+
+    /// Returns the finish, which can be the same fix as the last turnpoint.
+    pub fn finish(&self) -> RoutePoint {
+        self.finish
+    }
+}
+
+/// An out-and-return that obeys the [rules](ContestOptimizer#closed-routes) of
+/// [`ContestOptimizer`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutAndReturn {
+    distance: f64,
+    start: RoutePoint,
+    turnpoint: RoutePoint,
+    finish: RoutePoint,
+}
+
+impl OutAndReturn {
+    /// Returns two times the length of the longer leg in meters.
+    ///
+    /// One leg goes from the start to the turnpoint, and the other one from the
+    /// turnpoint to the finish.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Returns the start.
+    pub fn start(&self) -> RoutePoint {
+        self.start
+    }
+
+    /// Returns the turnpoint, which can be the same fix as the start or the
+    /// finish.
+    pub fn turnpoint(&self) -> RoutePoint {
+        self.turnpoint
+    }
+
+    /// Returns the finish.
+    pub fn finish(&self) -> RoutePoint {
+        self.finish
+    }
+}
+
+/// A start, turnpoint, or finish of a route.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoutePoint {
     /// The index of the fix in the order of the calls of
@@ -243,6 +407,8 @@ mod tests {
         let routes = ContestOptimizer::new().solve();
         assert_none!(routes.free_5_turnpoints);
         assert_none!(routes.free_3_turnpoints);
+        assert_none!(routes.triangle);
+        assert_none!(routes.out_and_return);
     }
 
     #[test]
@@ -255,6 +421,43 @@ mod tests {
             assert_eq!(route.distance(), 0.);
             assert_eq!(indices(&route), [0]);
         }
+        assert_none!(routes.triangle);
+        let route = assert_some!(routes.out_and_return);
+        assert_eq!(route.distance(), 0.);
+        let points = [route.start(), route.turnpoint(), route.finish()];
+        assert_eq!(points.map(|point| point.index), [0; 3]);
+    }
+
+    #[test]
+    fn closed_routes() {
+        // The finish is 111 m north of the start.
+        let fixes = [
+            fix(50., 6., 1000),
+            fix(50.5, 6., 1000),
+            fix(50.25, 6.6, 1000),
+            fix(50.001, 6., 1000),
+        ];
+        let mut optimizer = ContestOptimizer::new();
+        for fix in fixes {
+            optimizer.push(fix);
+        }
+        let routes = optimizer.solve();
+
+        let triangle = assert_some!(routes.triangle);
+        let [a, b, c] = *triangle.turnpoints();
+        let points = [triangle.start(), a, b, c, triangle.finish()];
+        assert_eq!(points.map(|point| point.index), [0, 0, 1, 2, 3]);
+        assert_eq!(
+            points.map(|point| point.fix),
+            [0, 0, 1, 2, 3].map(|i| fixes[i])
+        );
+        assert_le!((triangle.distance() - 157_687.588).abs(), 0.001);
+
+        let route = assert_some!(routes.out_and_return);
+        let points = [route.start(), route.turnpoint(), route.finish()];
+        assert_eq!(points.map(|point| point.index), [0, 1, 3]);
+        assert_eq!(points.map(|point| point.fix), [0, 1, 3].map(|i| fixes[i]));
+        assert_le!((route.distance() - 111_233.878).abs(), 0.001);
     }
 
     #[test]
