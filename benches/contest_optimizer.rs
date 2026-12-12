@@ -1,0 +1,102 @@
+//! Measures the time to find the best routes of complete flights.
+//!
+//! Each flight has two benchmarks:
+//!
+//! - *from scratch*: one calculation after the last fix
+//! - *one fix at a time*: a calculation after each fix, as during a flight
+//!
+//! All benchmarks together need approximately 7 minutes. A filter selects some
+//! of them:
+//!
+//! ```text
+//! cargo bench --bench contest_optimizer -- zigzag
+//! cargo bench --bench contest_optimizer -- "from scratch"
+//! ```
+//!
+//! Criterion compares each result with the previous run. It also warns that it
+//! needs more than 5 seconds for a slow flight. This warning is expected.
+
+use aeroscore::{ContestOptimizer, Fix, Routes};
+use criterion::{Criterion, criterion_group, criterion_main};
+use std::path::Path;
+
+#[path = "../tests/common/mod.rs"]
+mod common;
+#[path = "../src/testing/near_ties.rs"]
+mod near_ties;
+
+/// Typical flights, the longest flights, and the flights that need the most
+/// time.
+const RECORDED_FLIGHTS: [&str; 7] = [
+    "local-40km",
+    "altitude-rule-592km",
+    "altitude-rule-709km",
+    "thermals-1023km",
+    "altitude-rule-1605km",
+    "wave-2885km",
+    "gps-jump-6277km",
+];
+
+/// Glides with an irregular track, and with a wave in the altitude.
+///
+/// The fixes are at most 2 m away from a straight line.
+fn glide(n: usize) -> Vec<Fix> {
+    (0..n)
+        .map(|i| {
+            let x = i as f64;
+            // The sine of a square has no regular period.
+            let latitude = 47. + 0.000_018 * (x * x).sin();
+            let altitude = 3000. - 0.75 * x + 400. * (x / 233.).cos();
+            Fix::new(latitude, 8. + 0.000_4 * x, altitude as i32).unwrap()
+        })
+        .collect()
+}
+
+fn from_scratch(fixes: &[Fix]) -> Routes {
+    let mut optimizer = ContestOptimizer::new();
+    for &fix in fixes {
+        optimizer.push(fix);
+    }
+    optimizer.solve()
+}
+
+fn one_fix_at_a_time(fixes: &[Fix]) -> Routes {
+    let mut optimizer = ContestOptimizer::new();
+    for &fix in fixes {
+        optimizer.push(fix);
+        optimizer.solve();
+    }
+    optimizer.solve()
+}
+
+fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
+    let mut group = c.benchmark_group(name);
+    // A slow flight needs some seconds for each sample.
+    group.sample_size(10);
+    group.bench_function("from scratch", |b| b.iter(|| from_scratch(fixes)));
+    group.bench_function("one fix at a time", |b| {
+        b.iter(|| one_fix_at_a_time(fixes));
+    });
+    group.finish();
+}
+
+fn recorded_flights(c: &mut Criterion) {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/flights");
+    for name in RECORDED_FLIGHTS {
+        let fixes = common::fixes(&directory.join(format!("{name}.igc.gz")));
+        let fixes: Vec<_> = fixes.into_iter().map(|(_, fix)| fix).collect();
+        measure(c, name, &fixes);
+    }
+}
+
+/// Measures generated flights with many routes of almost the same length.
+///
+/// They have only 2,000 fixes, because longer ones can need minutes.
+fn near_ties(c: &mut Criterion) {
+    measure(c, "near-tie glide", &glide(2_000));
+    measure(c, "near-tie wave", &near_ties::wave(2_000));
+    measure(c, "near-tie zigzag", &near_ties::zigzag(2_000, 1_500));
+}
+
+criterion_group!(benches, recorded_flights, near_ties);
+criterion_main!(benches);

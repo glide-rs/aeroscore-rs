@@ -5,8 +5,8 @@ description = "Algorithms for Glider Pilots"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
 edition = "2024"
-# The recorded flights need several megabytes
-exclude = ["tests/*"]
+# The recorded flights need several megabytes, and the benchmarks read them
+exclude = ["benches/*", "tests/*"]
 
 [dependencies]
 geographiclib-rs = { version = "0.2.7", default-features = false }
@@ -14,12 +14,17 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 claims = "=0.8.0"
+criterion = "=0.8.2"
 flate2 = "=1.1.11"
 igcfile = { version = "=0.1.0", features = ["jiff"] }
 insta = { version = "=1.49.0", features = ["glob"] }
 jiff = { version = "=1.1.1", features = ["serde"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 toml = "=1.2.3"
+
+[[bench]]
+name = "contest_optimizer"
+harness = false
 
 # The comparisons with the brute-force solver are slow without optimizations
 [profile.test]
