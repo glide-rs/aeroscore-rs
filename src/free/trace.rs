@@ -18,6 +18,8 @@ pub struct Trace {
     places: Vec<usize>,
     /// The last end and distance in meters for each start place.
     distances: Vec<(usize, f64)>,
+    /// The last end and distance bounds for each even and odd pair of fixes.
+    bounds: Vec<(usize, [f64; 2])>,
     /// The lowest altitude from the first fix to each fix in meters.
     lowest: Vec<i32>,
     /// The length of the track from the first fix to each fix in meters.
@@ -33,6 +35,7 @@ impl Trace {
             positions: Vec::new(),
             places: Vec::new(),
             distances: Vec::new(),
+            bounds: Vec::new(),
             lowest: Vec::new(),
             track: Vec::new(),
             slope: NEAR_SLOPE,
@@ -67,6 +70,9 @@ impl Trace {
         self.places.push(place);
         self.distances.push((usize::MAX, 0.));
         self.fixes.push(fix);
+        if self.len().is_multiple_of(2) {
+            self.bounds.push((usize::MAX, [0.; 2]));
+        }
         self.positions.push(position);
         self.lowest.push(lowest);
         self.track.push(track);
@@ -120,6 +126,21 @@ impl Trace {
         self.positions[a].max_distance(self.positions[b])
     }
 
+    /// Returns the distance bounds from an even fix and its successor to `end`.
+    ///
+    /// A span and its halves share the pairs of fixes at their outer ends.
+    /// Searches with different numbers of legs also use the same pairs.
+    pub fn max_distance_pair(&mut self, first: usize, end: usize) -> [f64; 2] {
+        debug_assert!(first.is_multiple_of(2));
+        let (previous, bounds) = self.bounds[first / 2];
+        if previous == end {
+            return bounds;
+        }
+        let bounds = [first, first + 1].map(|i| self.max_distance(i, end));
+        self.bounds[first / 2] = (end, bounds);
+        bounds
+    }
+
     /// Returns the length of the track between two fixes in meters.
     pub fn track(&self, from: usize, to: usize) -> f64 {
         self.track[to] - self.track[from]
@@ -155,6 +176,20 @@ mod tests {
                     trace.cached_distance(start, end),
                     trace.distance(start, end)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn distance_bounds_for_pairs() {
+        let mut trace = Trace::new();
+        for i in 0..6 {
+            trace.push(fix(50., 6. + i as f64, 500));
+        }
+        for end in [4, 4, 5, 4] {
+            for first in [0, 2] {
+                let expected = [first, first + 1].map(|i| trace.max_distance(i, end));
+                assert_eq!(trace.max_distance_pair(first, end), expected);
             }
         }
     }

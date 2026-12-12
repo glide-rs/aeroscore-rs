@@ -610,7 +610,7 @@ impl FreeDistance {
     }
 
     /// Replaces a span by its parts that can contain a better turnpoint.
-    fn split(&self, span: Span, search: &mut Search) {
+    fn split(&mut self, span: Span, search: &mut Search) {
         // The bound of two fixes needs no interpolation: it uses the maximum
         // over both. Thus the halves are not better than the single fixes.
         if span.len == 4 {
@@ -733,7 +733,7 @@ impl FreeDistance {
     /// bound uses stored prefixes. A stored prefix with k legs can be shorter
     /// than the longest one by k times [`SEARCH_TOLERANCE`], and the bound does
     /// not include this difference.
-    fn upper_bound(&self, span: Span, search: &Search) -> f64 {
+    fn upper_bound(&mut self, span: Span, search: &Search) -> f64 {
         let (end, legs, ceiling) = (search.end, search.legs - 1, search.ceiling);
         let start_excluded = span.last() < self.earliest_start
             || (legs == 0 && self.lowest_altitude(span) > ceiling);
@@ -741,13 +741,16 @@ impl FreeDistance {
             return f64::NEG_INFINITY;
         }
 
-        let via = |fix| self.path_length(fix, legs) + self.trace.max_distance(fix, end);
+        let mut via_pair = |first| {
+            let [a, b] = self.trace.max_distance_pair(first, end);
+            (self.path_length(first, legs) + a).max(self.path_length(first + 1, legs) + b)
+        };
         let mut bound = match span.len {
-            1 => via(span.start),
-            2 => via(span.start).max(via(span.last())),
+            1 => self.path_length(span.start, legs) + self.trace.max_distance(span.start, end),
+            2 => via_pair(span.start),
             _ => {
-                let [a, b, c, d] = span.ends();
-                let longest = via(a).max(via(b)).max(via(c)).max(via(d));
+                let [a, _, c, _] = span.ends();
+                let longest = via_pair(a).max(via_pair(c));
                 longest + self.summaries[span.middle()].error[legs]
             }
         };
