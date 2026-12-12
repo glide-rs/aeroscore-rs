@@ -1,3 +1,6 @@
+pub mod oracle;
+pub mod traces;
+
 use crate::Fix;
 
 #[track_caller]
@@ -28,6 +31,11 @@ impl Rng {
 
     pub fn range(&mut self, low: f64, high: f64) -> f64 {
         low + (high - low) * self.unit()
+    }
+
+    /// Returns a uniform index below `n`.
+    pub fn index(&mut self, n: usize) -> usize {
+        (self.unit() * n as f64) as usize
     }
 
     /// Returns a fix from a uniform distribution over the globe.

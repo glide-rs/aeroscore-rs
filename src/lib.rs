@@ -6,6 +6,8 @@
 mod fix;
 #[cfg_attr(not(test), expect(dead_code, reason = "no algorithm uses it yet"))]
 mod geodesic;
+#[cfg_attr(not(test), expect(dead_code, reason = "no algorithm uses it yet"))]
+mod rules;
 #[cfg(test)]
 mod testing;
 
