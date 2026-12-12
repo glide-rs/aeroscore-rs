@@ -5,8 +5,9 @@ description = "Algorithms for Glider Pilots"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
 edition = "2024"
-# The recorded flights need several megabytes, and the benchmarks read them
-exclude = ["benches/*", "tests/*"]
+# `tests` and `benches` are not in this list. The recorded flights need several
+# megabytes, and the benchmarks read them.
+include = ["/src/**/*", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 geographiclib-rs = { version = "0.2.7", default-features = false }
