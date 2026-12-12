@@ -3,6 +3,7 @@ url = "https://www.weglide.org/flight/814644"
 start = "2020-12-16T09:39:45Z"
 end = "2020-12-16T13:31:15Z"
 free_km = 314.37
+triangle_km = 40.27
 
 [soaringspot]
 url = "https://www.soaringspot.com/en_gb/2020-south-african-nationals-welkom-2020/results/18m/task-4-on-2020-12-16/daily"
