@@ -1,5 +1,9 @@
 //! Contest rules that a route must obey.
 
+/// The longest permitted distance in meters between the start and the finish of
+/// a [closed route](crate::closed).
+pub const MAX_CLOSING_DISTANCE: f64 = 1000.;
+
 /// Returns the highest start altitude in meters that the 1000 m rule permits
 /// for a finish altitude in meters.
 ///

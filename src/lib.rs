@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[expect(dead_code, reason = "no search uses the index yet")]
+mod closed;
 mod fix;
 mod free;
 mod geodesic;
