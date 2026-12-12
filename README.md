@@ -1,4 +1,3 @@
-
 aeroscore
 ==============================================================================
 
@@ -6,30 +5,75 @@ aeroscore
 
 Algorithms for Glider Pilots
 
-The `aeroscore` project contains a variety of algorithms for glider pilots
-that solve common task scoring problems like FAI triangle and OnlineContest
-optimization, and competition scoring.
+`aeroscore` finds the best free distance routes of a glider flight for online
+contests such as WeGlide and OLC. It works during the flight: add one GPS fix at
+a time, and get the current best routes after each fix.
 
-Please note that this is work in progress and the above statement is mostly
-wishful thinking for now!
+
+Features
+------------------------------------------------------------------------------
+
+- Free distance with at most 5 turnpoints (WeGlide Free, OLC Classic) and with
+  at most 3 turnpoints (DMSt)
+- Distances on the WGS84 ellipsoid, within 1 m of the greatest possible distance
+- The 1000 m rule: the start altitude is lower than the finish altitude plus
+  1000 m
+- Calculations that can be interrupted and continued
+
+A contest server can give a different result, for example if it uses another
+altitude source or selects the route in a flat projection.
+
+Triangles, points, and other contest scores are not supported.
 
 
 Usage
 ------------------------------------------------------------------------------
 
 ```rust
-extern crate aeroscore;
+use aeroscore::{ContestOptimizer, Fix};
 
-use aeroscore::olc;
+fn main() -> Result<(), aeroscore::InvalidCoordinates> {
+    let mut optimizer = ContestOptimizer::new();
 
-fn main() {
-    // ...
-    let result = olc::solve_classic(&gps_fixes);
+    // Latitude and longitude in degrees, altitude in meters
+    optimizer.push(Fix::new(50.82, 6.18, 1250)?);
+    optimizer.push(Fix::new(50.75, 6.92, 1410)?);
+    optimizer.push(Fix::new(50.41, 6.53, 980)?);
+
+    let routes = optimizer.solve();
+    if let Some(route) = routes.free_5_turnpoints {
+        println!("{:.1} km", route.distance() / 1000.);
+        for point in route.points() {
+            println!("fix {}: {:?}", point.index, point.fix);
+        }
+    }
+
+    Ok(())
 }
 ```
+
+`solve()` blocks until the result is final. Use `solve_while()` to limit the
+calculation time.
+
+
+Performance
+------------------------------------------------------------------------------
+
+Recorded flights with 28,000 to 44,000 fixes need 0.7 to 1.9 seconds on an Apple
+M2 Pro. These flights are 8 to 12 hours long, with one fix for each second.
+During a flight, the calculation after a new fix usually needs less than 0.1 ms.
+The slowest measured one needed 162 ms.
+
+The calculation time has no fixed limit. Long generated flights with many routes
+of almost the same distance can need minutes.
 
 
 License
 -------------------------------------------------------------------------------
 
-This project is released under the [MIT license](LICENSE).
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this crate by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.

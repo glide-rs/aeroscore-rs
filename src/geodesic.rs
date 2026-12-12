@@ -1,0 +1,244 @@
+//! Distances on the WGS84 ellipsoid, and an upper bound for them.
+
+use crate::Fix;
+use geographiclib_rs::InverseGeodesic;
+
+/// The equatorial radius of the ellipsoid in meters.
+const EQUATORIAL_RADIUS: f64 = 6_378_137.;
+const FLATTENING: f64 = 1. / 298.257_223_563;
+const ECCENTRICITY_SQUARED: f64 = FLATTENING * (2. - FLATTENING);
+
+/// The smallest radius of curvature of the ellipsoid in meters.
+///
+/// This is the radius of the meridian at the equator.
+const MIN_CURVATURE_RADIUS: f64 = EQUATORIAL_RADIUS * (1. - ECCENTRICITY_SQUARED);
+
+/// The WGS84 ellipsoid with the precomputed constants of `geographiclib`.
+pub struct Ellipsoid(geographiclib_rs::Geodesic);
+
+impl Ellipsoid {
+    pub fn wgs84() -> Self {
+        Self(geographiclib_rs::Geodesic::wgs84())
+    }
+
+    /// Returns the length of the geodesic between two fixes in meters.
+    ///
+    /// The geodesic is the shortest line on the surface of the ellipsoid. The
+    /// altitudes have no effect.
+    pub fn distance(&self, a: &Fix, b: &Fix) -> f64 {
+        self.0
+            .inverse(a.latitude(), a.longitude(), b.latitude(), b.longitude())
+    }
+}
+
+/// A position relative to the center of the earth in meters.
+///
+/// The position of a fix is on the surface of the ellipsoid. Interpolated
+/// positions are below the surface.
+#[derive(Clone, Copy, Debug)]
+pub struct Position([f64; 3]);
+
+impl From<&Fix> for Position {
+    fn from(fix: &Fix) -> Self {
+        let (sin_latitude, cos_latitude) = fix.latitude().to_radians().sin_cos();
+        let (sin_longitude, cos_longitude) = fix.longitude().to_radians().sin_cos();
+        let radius =
+            EQUATORIAL_RADIUS / (1. - ECCENTRICITY_SQUARED * sin_latitude * sin_latitude).sqrt();
+
+        Self([
+            radius * cos_latitude * cos_longitude,
+            radius * cos_latitude * sin_longitude,
+            radius * (1. - ECCENTRICITY_SQUARED) * sin_latitude,
+        ])
+    }
+}
+
+impl Position {
+    /// Returns the length of the chord to `other` in meters.
+    ///
+    /// The chord is the straight line through the earth.
+    #[inline]
+    pub fn chord(self, other: Self) -> f64 {
+        let [x, y, z] = [0, 1, 2].map(|i| self.0[i] - other.0[i]);
+        (x * x + y * y + z * z).sqrt()
+    }
+
+    /// Returns the position at the fraction `t` of the chord to `other`.
+    #[inline]
+    pub fn interpolate(self, other: Self, t: f64) -> Self {
+        Self([0, 1, 2].map(|i| self.0[i] + (other.0[i] - self.0[i]) * t))
+    }
+
+    /// Returns [`max_distance()`] for the chord between two positions.
+    #[inline]
+    pub fn max_distance(self, other: Self) -> f64 {
+        max_distance(self.chord(other))
+    }
+}
+
+/// An upper limit for the slope of [`max_distance()`] for chords up to
+/// 4,000 km.
+pub const NEAR_SLOPE: f64 = 1.1;
+
+/// An upper limit for the slope of [`max_distance()`] for all chords.
+///
+/// The linear part of the bound has this slope.
+pub const FAR_SLOPE: f64 = 1.87;
+
+/// A point on the linear part of [`max_distance()`]: the chord and the value,
+/// both in meters.
+///
+/// The chord is slightly below `x = 0.1`, where the proof for the polynomial
+/// ends. The value is already larger than the polynomial there.
+const FAR_START: [f64; 2] = [4_006_880., 4_076_870.];
+
+/// Returns an upper bound in meters for the length of a geodesic with the given
+/// chord.
+///
+/// This *distance bound* is the maximum of a polynomial and a line. The
+/// polynomial decides for short chords, and the line for long ones. The bound
+/// is increasing and convex in the chord. The pruning of the optimizer depends
+/// on both properties and on the limits [`NEAR_SLOPE`] and [`FAR_SLOPE`].
+///
+/// # Chords up to 4,007 km
+///
+/// Let R be [`MIN_CURVATURE_RADIUS`]. A geodesic is a space curve with a
+/// curvature of at most 1/R. Schur's comparison theorem compares it with a
+/// circle of radius R: if its length s is at most πR, then its chord c is at
+/// least `2R sin(s / 2R)`. Thus s is at most the *arc* `2R asin(c / 2R)`. The
+/// next section shows that a geodesic longer than πR has a chord of at least
+/// 12,570 km, so the arc bounds all geodesics with the chords of this section.
+///
+/// With `x = (c / 2R)²`, `factor` has the first four terms of the Taylor series
+/// of the arc divided by c. The coefficient 0.034 covers the rest of the series
+/// for `x <= 0.1`: its coefficients decrease from 35/1152, so the rest is at
+/// most `35/1152 x⁴ / (1 - x)`. The slope stays below 1.055 in this range.
+///
+/// # Longer chords
+///
+/// The line goes through [`FAR_START`] with the slope [`FAR_SLOPE`]. At
+/// `x = 0.1` it is above the polynomial and thus above the arc. At a chord of
+/// 12,570 km it is above 20,089 km.
+///
+/// - If s is at most πR (19,903 km), the arc bounds it. The arc is convex and
+///   below the line at both ends of the range from 4,007 km to 12,570 km, so it
+///   is below the line in the whole range. For longer chords, the line is above
+///   πR.
+/// - If s is longer, its first part of length πR has a chord of at least 2R
+///   (12,671 km). No geodesic is longer than 20,004 km, so the remaining part
+///   shortens the chord by at most 101 km. Thus the chord is at least
+///   12,570 km, and the line is above 20,004 km.
+///
+/// The polynomial is below the line at `x = 0.1` and at the longest possible
+/// chord. It is convex, so it is below the line between them. Thus the slope of
+/// the bound is [`FAR_SLOPE`] there. The bound is convex, because the maximum
+/// of two convex functions is convex.
+#[inline]
+pub fn max_distance(chord: f64) -> f64 {
+    /// The length in meters that covers the rounding errors of the positions
+    /// and of the polynomial.
+    const PADDING: f64 = 0.000_002;
+    const SCALE: f64 = 0.25 / (MIN_CURVATURE_RADIUS * MIN_CURVATURE_RADIUS);
+
+    let x = chord * chord * SCALE;
+    let factor = 1. + x * (1. / 6. + x * (3. / 40. + x * (5. / 112. + x * 0.034)));
+    let [far_chord, far_distance] = FAR_START;
+    (chord * factor + PADDING).max(far_distance + FAR_SLOPE * (chord - far_chord))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Rng, fix};
+    use claims::{assert_ge, assert_le};
+
+    /// The longest possible chord in meters.
+    ///
+    /// It is the diameter of the equator.
+    const LONGEST_CHORD: f64 = 2. * EQUATORIAL_RADIUS;
+
+    #[test]
+    fn distance_of_one_degree_of_latitude() {
+        let distance = Ellipsoid::wgs84().distance(&fix(0., 0., 0), &fix(1., 0., 500));
+        assert_le!((distance - 110_574.389).abs(), 0.001);
+    }
+
+    #[test]
+    fn distance_across_the_antimeridian() {
+        let ellipsoid = Ellipsoid::wgs84();
+        let distance = ellipsoid.distance(&fix(0., 179.5, 0), &fix(0., -179.5, 0));
+        let expected = ellipsoid.distance(&fix(0., 0., 0), &fix(0., 1., 0));
+        assert_le!((distance - expected).abs(), 1e-6);
+    }
+
+    #[track_caller]
+    fn assert_bounded(ellipsoid: &Ellipsoid, a: Fix, b: Fix) -> [f64; 2] {
+        let distance = ellipsoid.distance(&a, &b);
+        let bound = Position::from(&a).max_distance((&b).into());
+        assert_le!(distance, bound, "{a:?} {b:?}");
+        [distance, bound]
+    }
+
+    #[test]
+    fn max_distance_is_close_for_short_distances() {
+        let ellipsoid = Ellipsoid::wgs84();
+        let mut rng = Rng::new(41);
+        for _ in 0..100_000 {
+            let a = rng.fix();
+            let offset = 10f64.powf(rng.range(-6., 1.));
+            let b = fix(
+                (a.latitude() + rng.range(-offset, offset)).clamp(-90., 90.),
+                (a.longitude() + rng.range(-offset, offset)).clamp(-180., 180.),
+                0,
+            );
+            let [distance, bound] = assert_bounded(&ellipsoid, a, b);
+            // The bound uses the smallest radius of curvature R. The largest
+            // one is 1 % larger, so the bound is too large by at most
+            // approximately `distance³ / 1,200 R²`.
+            let limit = 0.000_01 + distance.powi(3) / MIN_CURVATURE_RADIUS.powi(2) / 1_100.;
+            assert_le!(bound - distance, limit, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn max_distance_covers_the_whole_globe() {
+        let ellipsoid = Ellipsoid::wgs84();
+        let mut rng = Rng::new(42);
+        for _ in 0..100_000 {
+            let a = rng.fix();
+            assert_bounded(&ellipsoid, a, rng.fix());
+
+            // The other side of the globe has the longest geodesics.
+            let offset = 10f64.powf(rng.range(-6., 1.));
+            let antipode = fix(
+                (-a.latitude() + rng.range(-offset, offset)).clamp(-90., 90.),
+                (a.longitude() + 180. + rng.range(-offset, offset) + 180.).rem_euclid(360.) - 180.,
+                0,
+            );
+            assert_bounded(&ellipsoid, a, antipode);
+        }
+        assert_bounded(&ellipsoid, fix(90., 0., 0), fix(-90., 0., 0));
+        assert_bounded(&ellipsoid, fix(0., 0., 0), fix(0., 180., 0));
+    }
+
+    #[test]
+    fn max_distance_is_increasing_and_convex() {
+        const STEP: f64 = 100.;
+        let mut previous = max_distance(0.);
+        let mut previous_slope = 1.;
+        for i in 1..=(LONGEST_CHORD / STEP) as usize {
+            let chord = i as f64 * STEP;
+            let bound = max_distance(chord);
+            let slope = (bound - previous) / STEP;
+            assert_ge!(slope, previous_slope - 1e-9, "{chord}");
+            let limit = if chord <= 4_000_000. {
+                NEAR_SLOPE
+            } else {
+                FAR_SLOPE + 1e-9
+            };
+            assert_le!(slope, limit, "{chord}");
+            previous = bound;
+            previous_slope = slope;
+        }
+    }
+}

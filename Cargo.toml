@@ -1,36 +1,17 @@
 [package]
-edition = "2018"
 name = "aeroscore"
 version = "0.0.0"
-authors = ["Tobias Bieniek <tobias.bieniek@gmail.com>"]
 description = "Algorithms for Glider Pilots"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
-documentation = "https://docs.rs/aeroscore/"
-readme = "README.md"
-
-[features]
-default = ["rayon"]
+edition = "2024"
 
 [dependencies]
-cfg-if = "1.0"
-failure = "^0.1.1"
-flat_projection = "0.4.0"
-log = "0.4.8"
-ord_subset = "^3.1.0"
-rayon = { version = "^1.0", optional = true }
+geographiclib-rs = { version = "0.2.7", default-features = false }
 
 [dev-dependencies]
-assert_approx_eq = "^1.0.0"
-criterion = "^0.3.0"
-igc = "0.2.2"
-env_logger = "0.7.1"
-serde_json = "^1.0.0"
+claims = "=0.8.0"
 
-[[bench]]
-name = "olc_classic"
-harness = false
-
-[[bench]]
-name = "haversine"
-harness = false
+# The comparisons with the brute-force solver are slow without optimizations
+[profile.test]
+opt-level = 3
