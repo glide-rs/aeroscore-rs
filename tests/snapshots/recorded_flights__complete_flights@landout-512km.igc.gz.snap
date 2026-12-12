@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/landout-512km.igc.gz
+---
+5 turnpoints: 511.91 km
+  fix    96   51.89418     9.79535    587 m
+  fix  1497   52.27847     8.61558    430 m
+  fix  2431   51.89407     9.79745    602 m
+  fix  3016   52.29333     8.64823    449 m
+  fix  3623   51.90075     9.76722    547 m
+  fix  4363   52.29303     8.64862    494 m
+  fix  4920   52.08348     9.48760    212 m
+3 turnpoints: 361.76 km
+  fix    96   51.89418     9.79535    587 m
+  fix  1497   52.27847     8.61558    430 m
+  fix  2431   51.89407     9.79745    602 m
+  fix  3016   52.29333     8.64823    449 m
+  fix  3623   51.90075     9.76722    547 m

@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/no-pressure-altitude-440km.igc.gz
+---
+5 turnpoints: 440.31 km
+  fix   868   52.29307     8.64482    434 m
+  fix  2658   52.15983     9.39752    574 m
+  fix  4608   52.27447     8.41580    449 m
+  fix  6998   52.12893     9.41787    541 m
+  fix  9909   52.27900     8.40288    441 m
+  fix 14105   51.91797     9.71307    641 m
+  fix 16699   52.27975     8.73198    395 m
+3 turnpoints: 318.49 km
+  fix  4608   52.27447     8.41580    449 m
+  fix  6998   52.12893     9.41787    541 m
+  fix  9909   52.27900     8.40288    441 m
+  fix 14105   51.91797     9.71307    641 m
+  fix 16699   52.27975     8.73198    395 m

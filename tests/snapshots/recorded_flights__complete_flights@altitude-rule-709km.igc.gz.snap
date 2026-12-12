@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/altitude-rule-709km.igc.gz
+---
+5 turnpoints: 708.75 km
+  fix  1004   43.90787     7.13748   2305 m
+  fix  2526   44.92698     5.25587   2066 m
+  fix  3622   43.76043     6.27312   1845 m
+  fix  4480   44.60588     6.37983   2551 m
+  fix  5015   43.83718     6.28130   1667 m
+  fix  5769   44.59675     6.42442   2566 m
+  fix  6409   43.69183     6.16107   1308 m
+3 turnpoints: 538.13 km
+  fix  1004   43.90787     7.13748   2305 m
+  fix  2526   44.92698     5.25587   2066 m
+  fix  3622   43.76043     6.27312   1845 m
+  fix  4480   44.60588     6.37983   2551 m
+  fix  6409   43.69183     6.16107   1308 m

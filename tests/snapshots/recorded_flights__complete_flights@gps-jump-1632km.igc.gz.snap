@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/gps-jump-1632km.igc.gz
+---
+5 turnpoints: 1632.37 km
+  fix    13   51.92818     8.65870     63 m
+  fix  5901   51.80542    10.36840   1724 m
+  fix 10358   50.59108    10.56482   2078 m
+  fix 13053   51.20365    10.11140   2158 m
+  fix 13298   51.22563     1.58333   2222 m
+  fix 13299   51.22593     9.98572   2221 m
+  fix 16616   51.93573     8.67098     92 m
+3 turnpoints: 1542.43 km
+  fix    71   51.93970     8.67242    456 m
+  fix 10361   50.59167    10.56600   2068 m
+  fix 13298   51.22563     1.58333   2222 m
+  fix 13299   51.22593     9.98572   2221 m
+  fix 16616   51.93573     8.67098     92 m

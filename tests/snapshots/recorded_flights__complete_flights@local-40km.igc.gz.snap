@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/local-40km.igc.gz
+---
+5 turnpoints: 40.49 km
+  fix    14   50.81965     6.17808     34 m
+  fix   656   50.77338     6.24868    811 m
+  fix   934   50.80085     6.20885    765 m
+  fix  2766   50.85212     6.32437    767 m
+  fix  2967   50.87353     6.19263    564 m
+  fix  3398   50.81403     6.21153    311 m
+  fix  3514   50.81553     6.17030    205 m
+3 turnpoints: 34.34 km
+  fix    14   50.81965     6.17808     34 m
+  fix   663   50.77247     6.24470    819 m
+  fix  2768   50.85282     6.32407    761 m
+  fix  2961   50.87498     6.19560    568 m
+  fix  3488   50.81025     6.17315    246 m
