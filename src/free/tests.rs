@@ -213,7 +213,7 @@ fn bounds_limit_the_work() {
         ("wait", traces::wait(54_000), 2),
         ("straight glide", traces::straight_glide(54_000), 2),
         ("wave", near_ties::wave(2_500), 6_000),
-        ("zigzag", near_ties::zigzag(2_500), 200),
+        ("zigzag", near_ties::zigzag(2_500, 625), 200),
     ] {
         let mut optimizer = FreeDistance::new();
         let mut steps = 0;

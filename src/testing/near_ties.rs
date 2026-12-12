@@ -18,11 +18,15 @@ pub fn wave(n: usize) -> Vec<Fix> {
 }
 
 /// Glides and changes between two sides of a straight line with each fix.
-pub fn zigzag(n: usize) -> Vec<Fix> {
+///
+/// The altitude decreases by approximately `descent` meters. The 1000 m rule
+/// has an effect only if `descent` is more than 1,000.
+pub fn zigzag(n: usize, descent: usize) -> Vec<Fix> {
     (0..n)
         .map(|i| {
             let latitude = 48. + 0.000_1 * (i % 2) as f64;
-            Fix::new(latitude, 8. + 0.000_4 * i as f64, 2700 - (i / 4) as i32).unwrap()
+            let altitude = 2700 - descent * i / n;
+            Fix::new(latitude, 8. + 0.000_4 * i as f64, altitude as i32).unwrap()
         })
         .collect()
 }
