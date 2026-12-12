@@ -14,6 +14,12 @@ pub struct Trace {
     ellipsoid: Ellipsoid,
     fixes: Vec<Fix>,
     positions: Vec<Position>,
+    /// The first fix in each run of identical coordinates.
+    places: Vec<usize>,
+    /// The last end and distance in meters for each start place.
+    distances: Vec<(usize, f64)>,
+    /// The last end and distance bounds for each even and odd pair of fixes.
+    bounds: Vec<(usize, [f64; 2])>,
     /// The lowest altitude from the first fix to each fix in meters.
     lowest: Vec<i32>,
     /// The length of the track from the first fix to each fix in meters.
@@ -27,6 +33,9 @@ impl Trace {
             ellipsoid: Ellipsoid::wgs84(),
             fixes: Vec::new(),
             positions: Vec::new(),
+            places: Vec::new(),
+            distances: Vec::new(),
+            bounds: Vec::new(),
             lowest: Vec::new(),
             track: Vec::new(),
             slope: NEAR_SLOPE,
@@ -47,7 +56,23 @@ impl Trace {
             ),
             _ => (fix.altitude(), 0.),
         };
+
+        // A logger can repeat a position many times before takeoff. These
+        // fixes share distances even when they have different altitudes.
+        let place = if let Some(last) = self.fixes.last()
+            && last.latitude().to_bits() == fix.latitude().to_bits()
+            && last.longitude().to_bits() == fix.longitude().to_bits()
+        {
+            self.places[self.len() - 1]
+        } else {
+            self.len()
+        };
+        self.places.push(place);
+        self.distances.push((usize::MAX, 0.));
         self.fixes.push(fix);
+        if self.len().is_multiple_of(2) {
+            self.bounds.push((usize::MAX, [0.; 2]));
+        }
         self.positions.push(position);
         self.lowest.push(lowest);
         self.track.push(track);
@@ -80,6 +105,18 @@ impl Trace {
         self.ellipsoid.distance(&self.fixes[a], &self.fixes[b])
     }
 
+    /// Searches with different numbers of legs often need the same last leg.
+    pub fn cached_distance(&mut self, a: usize, b: usize) -> f64 {
+        let (start, end) = (self.places[a], self.places[b]);
+        let (previous, distance) = self.distances[start];
+        if previous == end {
+            return distance;
+        }
+        let distance = self.distance(start, end);
+        self.distances[start] = (end, distance);
+        distance
+    }
+
     /// Returns the distance bound for two fixes in meters.
     ///
     /// This is an upper bound for [`Self::distance()`] that needs no geodesic
@@ -87,6 +124,21 @@ impl Trace {
     #[inline]
     pub fn max_distance(&self, a: usize, b: usize) -> f64 {
         self.positions[a].max_distance(self.positions[b])
+    }
+
+    /// Returns the distance bounds from an even fix and its successor to `end`.
+    ///
+    /// A span and its halves share the pairs of fixes at their outer ends.
+    /// Searches with different numbers of legs also use the same pairs.
+    pub fn max_distance_pair(&mut self, first: usize, end: usize) -> [f64; 2] {
+        debug_assert!(first.is_multiple_of(2));
+        let (previous, bounds) = self.bounds[first / 2];
+        if previous == end {
+            return bounds;
+        }
+        let bounds = [first, first + 1].map(|i| self.max_distance(i, end));
+        self.bounds[first / 2] = (end, bounds);
+        bounds
     }
 
     /// Returns the length of the track between two fixes in meters.
@@ -98,5 +150,47 @@ impl Trace {
     /// fixes if all of them are above it.
     pub fn first_valid_start(&self, ceiling: i32) -> usize {
         self.lowest.partition_point(|&lowest| lowest > ceiling)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::fix;
+
+    #[test]
+    fn distances_with_repeated_positions() {
+        let mut trace = Trace::new();
+        for fix in [
+            fix(50., 6., 1500),
+            fix(50., 6., 400),
+            fix(50., 7., 600),
+            fix(50., 7., 700),
+            fix(50.000_000_001, 7., 700),
+        ] {
+            trace.push(fix);
+        }
+        for end in [0, 2, 3, 4, 2] {
+            for start in [0, 1] {
+                assert_eq!(
+                    trace.cached_distance(start, end),
+                    trace.distance(start, end)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distance_bounds_for_pairs() {
+        let mut trace = Trace::new();
+        for i in 0..6 {
+            trace.push(fix(50., 6. + i as f64, 500));
+        }
+        for end in [4, 4, 5, 4] {
+            for first in [0, 2] {
+                let expected = [first, first + 1].map(|i| trace.max_distance(i, end));
+                assert_eq!(trace.max_distance_pair(first, end), expected);
+            }
+        }
     }
 }
