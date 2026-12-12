@@ -46,6 +46,10 @@
 //! longest known path, the search drops the whole span. Otherwise, the search
 //! splits the span and examines the parts, down to single fixes.
 //!
+//! The [`rows`] give additional bounds for searches with a ceiling. A finish
+//! uses a suitable existing row at once. The optimizer prepares a better row
+//! only if the finish needs many searches for prefixes.
+//!
 //! # Accuracy
 //!
 //! A search drops paths that are at most [`SEARCH_TOLERANCE`] longer than the
@@ -61,12 +65,14 @@
 //! have almost the same length, because the bounds then exclude few spans.
 
 mod path;
+mod rows;
 mod span;
 mod trace;
 
 use crate::Fix;
 use crate::rules;
 use path::{MAX_LEGS, Path};
+use rows::Rows;
 use span::Span;
 use std::collections::VecDeque;
 use trace::Trace;
@@ -148,6 +154,13 @@ pub struct FreeDistance {
     ///
     /// Each other search waits for the result of the one after it.
     searches: Vec<Search>,
+    rows: Rows,
+    /// The number of further searches for prefixes until the optimizer prepares
+    /// a row for the current finish.
+    ///
+    /// `None` if this row is complete or if no finish from the queue is in
+    /// progress.
+    searches_before_row: Option<usize>,
     /// Empty vectors that new searches reuse.
     unused: Vec<Vec<Candidate>>,
 
@@ -285,6 +298,8 @@ impl FreeDistance {
             queue: VecDeque::new(),
             earliest_start: 0,
             searches: Vec::new(),
+            rows: Rows::default(),
+            searches_before_row: None,
             unused: Vec::new(),
             longest: [Path::at(0); 2],
         }
@@ -301,10 +316,11 @@ impl FreeDistance {
         let slope = self.trace.slope();
         self.trace.push(fix);
         if self.trace.slope() != slope {
-            // The stored errors are too low for searches that use the new fix.
-            // The bounds in active searches stay correct, because these
-            // searches use only earlier fixes.
+            // The stored errors and rows are too low for searches that use the
+            // new fix. The bounds in active searches stay correct, because
+            // these searches use only earlier fixes.
             self.update_interpolation_errors();
+            self.rows.clear();
         }
     }
 
@@ -327,7 +343,9 @@ impl FreeDistance {
     ///
     /// A call in the final state has no effect.
     pub fn step(&mut self) {
-        if let Some(search) = self.searches.last_mut() {
+        if self.searches_before_row == Some(0) {
+            self.prepare_row();
+        } else if let Some(search) = self.searches.last_mut() {
             match search.candidates.pop() {
                 Some(candidate) => self.examine(candidate),
                 None => self.finish_search(),
@@ -465,7 +483,22 @@ impl FreeDistance {
         }
         let ceiling = rules::max_start_altitude(self.trace.altitude(fix));
         self.earliest_start = self.trace.first_valid_start(ceiling);
+        self.rows.select(self.earliest_start, ceiling);
+        self.searches_before_row = Some(self.rows.tuning.searches);
         self.start_search(fix, turnpoints.legs(), ceiling, known);
+    }
+
+    /// Adds one sample to the row for the current finish, or detects that the
+    /// row is complete.
+    fn prepare_row(&mut self) {
+        let is_complete = self.searches.first().is_none_or(|search| {
+            let (finish, ceiling) = (search.end, search.ceiling);
+            self.rows
+                .prepare(&self.trace, self.earliest_start, finish, ceiling)
+        });
+        if is_complete {
+            self.searches_before_row = None;
+        }
     }
 
     fn start_search(&mut self, end: usize, legs: usize, ceiling: i32, length: f64) {
@@ -655,6 +688,7 @@ impl FreeDistance {
         } else {
             search.length - distance - SEARCH_OVERLAP
         };
+        self.searches_before_row = self.searches_before_row.map(|n| n.saturating_sub(1));
         Some(self.new_search(fix, legs, ceiling, length, distance))
     }
 
@@ -679,6 +713,7 @@ impl FreeDistance {
             }
             self.restrict_prefix(end, legs, ceiling, length, path);
         } else if ceiling != NO_CEILING {
+            self.searches_before_row = None;
             let finish = self.queue.pop_front();
             if let (Some(finish), Some(path)) = (finish, path) {
                 self.improve(finish.turnpoints, path);
@@ -747,11 +782,14 @@ impl FreeDistance {
         };
         if ceiling != NO_CEILING && legs > 0 {
             bound -= self.reduction(span, legs).loss(ceiling);
+            let start = self.earliest_start;
+            let row_bound = (self.rows).upper_bound(&self.trace, span, legs, search.end, start);
+            bound = bound.min(row_bound);
             // The prefix is not longer than the track from the earliest valid
             // start to the turnpoint. A detour along the track to the last fix
             // of the span does not shorten the last leg.
             let last = span.last();
-            let track = self.trace.track(self.earliest_start, last) + BOUND_PADDING;
+            let track = self.trace.track(start, last) + BOUND_PADDING;
             bound = bound.min(track + self.trace.max_distance(last, search.end));
         }
         bound

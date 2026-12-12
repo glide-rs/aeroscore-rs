@@ -2,9 +2,9 @@ use crate::geodesic::Position;
 
 /// An aligned range of indices with a power of two as length.
 ///
-/// The indices are those of fixes. The start is a multiple of the length. Thus
-/// the middle index identifies a span with at least two indices, and a list can
-/// store the values of the span there.
+/// The indices are those of fixes or of the samples of a row. The start is a
+/// multiple of the length. Thus the middle index identifies a span with at
+/// least two indices, and a list can store the values of the span there.
 #[derive(Clone, Copy)]
 pub struct Span {
     pub start: usize,

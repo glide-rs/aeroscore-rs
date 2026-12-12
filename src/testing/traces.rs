@@ -182,3 +182,71 @@ pub fn with_jumps(rng: &mut Rng, fixes: &[Fix], interval: usize) -> Vec<Fix> {
         })
         .collect()
 }
+
+/// Glides 6 degrees to the east and loses approximately `descent` meters.
+///
+/// Up to three fixes are at random places on the globe.
+///
+/// The flight has only approximately 250 places, and its altitudes are
+/// multiples of 20 m. This limits the time that the brute-force solver needs.
+pub fn long_descent_with_jumps(seed: u64, n: usize, descent: usize) -> Vec<Fix> {
+    const PLACES: usize = 250;
+    const JUMPS: usize = 3;
+    let mut rng = Rng::new(seed);
+    let places: Vec<_> = (0..PLACES)
+        .map(|i| (rng.range(46.95, 47.05), 8. + 6. * i as f64 / PLACES as f64))
+        .collect();
+    let mut fixes: Vec<_> = (0..n)
+        .map(|i| {
+            let place = (i * PLACES / n + rng.index(9)).clamp(4, PLACES + 3) - 4;
+            let altitude = 5000 - descent * i / n + 60 * rng.index(3);
+            let (latitude, longitude) = places[place];
+            fix(latitude, longitude, altitude as i32 / 20 * 20)
+        })
+        .collect();
+    for _ in 0..JUMPS {
+        let original = &mut fixes[rng.index(n)];
+        let position = rng.fix();
+        *original = fix(
+            position.latitude(),
+            position.longitude(),
+            original.altitude(),
+        );
+    }
+    fixes
+}
+
+pub fn wait(n: usize) -> Vec<Fix> {
+    vec![fix(50., 8., 500); n]
+}
+
+/// Glides along the equator.
+pub fn straight_glide(n: usize) -> Vec<Fix> {
+    (0..n)
+        .map(|i| fix(0., 0.000_32 * i as f64, 5000 - (i / 10) as i32))
+        .collect()
+}
+
+/// Glides with a wave in the track and in the altitude.
+///
+/// Many routes have almost the same length.
+pub fn wave(n: usize) -> Vec<Fix> {
+    (0..n)
+        .map(|i| {
+            let x = i as f64;
+            let altitude = 3800. - x / 3. + 800. * (x / 233.).cos();
+            let latitude = 47. + 0.004 * (x / 201.).sin();
+            fix(latitude, 8. + 0.000_4 * x, altitude as i32)
+        })
+        .collect()
+}
+
+/// Glides and changes between two sides of a straight line with each fix.
+pub fn zigzag(n: usize) -> Vec<Fix> {
+    (0..n)
+        .map(|i| {
+            let latitude = 48. + 0.000_1 * (i % 2) as f64;
+            fix(latitude, 8. + 0.000_4 * i as f64, 2700 - (i / 4) as i32)
+        })
+        .collect()
+}

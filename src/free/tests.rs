@@ -1,3 +1,4 @@
+use super::rows::Tuning;
 use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::oracle::Oracle;
@@ -55,9 +56,16 @@ fn solve(optimizer: &mut FreeDistance) {
 /// Checks the routes after each fix, and after one calculation for the complete
 /// flight.
 fn check(name: &str, fixes: &[Fix]) {
+    check_with_tuning(name, fixes, Tuning::default);
+}
+
+fn check_with_tuning(name: &str, fixes: &[Fix], tuning: fn() -> Tuning) {
     let oracle = Oracle::new(fixes);
-    let mut live = FreeDistance::new();
-    let mut complete = FreeDistance::new();
+    let [mut live, mut complete] = [0; 2].map(|_| {
+        let mut optimizer = FreeDistance::new();
+        optimizer.rows.tuning = tuning();
+        optimizer
+    });
     for &fix in fixes {
         live.push(fix);
         solve(&mut live);
@@ -90,20 +98,25 @@ fn jumps_over_the_whole_globe() {
 
 /// The first fix on the other side of the globe needs a larger slope limit.
 ///
-/// The complete spans then get new interpolation errors.
+/// The complete spans then get new interpolation errors, and the rows are
+/// removed.
 #[test]
 fn far_fix_after_a_solution() {
     for seed in 0..20 {
         let mut rng = Rng::new(seed);
         for (name, mut fixes) in traces::scenarios(seed, 64) {
             let mut live = FreeDistance::new();
+            live.rows.tuning.searches = 0;
             for &fix in &fixes {
                 live.push(fix);
                 solve(&mut live);
             }
             let start = fixes[0];
-            fixes.push(fix(-start.latitude(), rng.range(-180., 180.), 500));
+            let longitude = start.longitude() + rng.range(120., 240.);
+            let longitude = (longitude + 180.).rem_euclid(360.) - 180.;
+            fixes.push(fix(-start.latitude(), longitude, 500));
             live.push(fixes[64]);
+            assert!(live.rows.strides().is_empty());
             solve(&mut live);
             assert_longest(&live, &Oracle::new(&fixes), &name);
 
@@ -118,5 +131,101 @@ fn far_fix_after_a_solution() {
                 }
             }
         }
+    }
+}
+
+/// Limits for which short flights use rows with the strides 1, 4, and 8.
+///
+/// With the default limits, short flights use rows less often and only with
+/// stride 1. The first three limits calculate a row for each finish that needs
+/// a search with a ceiling. The last one calculates it after one search for a
+/// prefix.
+const ROW_TUNINGS: [fn() -> Tuning; 4] = [
+    || Tuning {
+        searches: 0,
+        medium: usize::MAX,
+        long: usize::MAX,
+    },
+    || Tuning {
+        searches: 0,
+        medium: 0,
+        long: usize::MAX,
+    },
+    || Tuning {
+        searches: 0,
+        medium: 0,
+        long: 0,
+    },
+    || Tuning {
+        searches: 1,
+        medium: 9,
+        long: 20,
+    },
+];
+
+#[test]
+fn rows_on_generated_flights() {
+    for seed in 0..10 {
+        for (name, fixes) in traces::scenarios(seed, 60) {
+            for tuning in ROW_TUNINGS {
+                check_with_tuning(&name, &fixes, tuning);
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_with_jumps_over_the_whole_globe() {
+    for seed in 0..10 {
+        let mut rng = Rng::new(seed);
+        for (name, fixes) in traces::scenarios(seed, 60) {
+            let interval = 2 + rng.index(60);
+            let fixes = traces::with_jumps(&mut rng, &fixes, interval);
+            for tuning in ROW_TUNINGS {
+                check_with_tuning(&name, &fixes, tuning);
+            }
+        }
+    }
+}
+
+/// Uses the default limits on flights that are long enough for a stride above
+/// 1.
+#[test]
+fn rows_on_long_flights_with_jumps() {
+    for (seed, n, descent, strides) in [
+        (1, 12_000, 1300, [4].into()),
+        (2, 20_000, 1200, [4, 8].into()),
+    ] {
+        let fixes = traces::long_descent_with_jumps(seed, n, descent);
+        let mut optimizer = FreeDistance::new();
+        for &fix in &fixes {
+            optimizer.push(fix);
+        }
+        solve(&mut optimizer);
+        assert_longest(&optimizer, &Oracle::new(&fixes), &format!("{n} fixes"));
+        assert_eq!(optimizer.rows.strides(), strides);
+    }
+}
+
+/// A bound that is too weak does not change the result, but the calculation
+/// needs many more steps.
+#[test]
+fn bounds_limit_the_work() {
+    for (name, fixes, steps_per_fix) in [
+        ("wait", traces::wait(54_000), 2),
+        ("straight glide", traces::straight_glide(54_000), 2),
+        ("wave", traces::wave(2_500), 6_000),
+        ("zigzag", traces::zigzag(2_500), 200),
+    ] {
+        let mut optimizer = FreeDistance::new();
+        let mut steps = 0;
+        for &fix in &fixes {
+            optimizer.push(fix);
+            while !optimizer.is_final() {
+                optimizer.step();
+                steps += 1;
+            }
+        }
+        assert_le!(steps / fixes.len(), steps_per_fix, "{name}");
     }
 }
