@@ -2,7 +2,7 @@ use super::rows::Tuning;
 use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::oracle::Oracle;
-use crate::testing::{Rng, fix, traces};
+use crate::testing::{Rng, fix, traces, wrap_longitude};
 use claims::assert_le;
 
 /// The largest permitted error in meters.
@@ -13,15 +13,14 @@ const TOLERANCE: f64 = 0.005;
 /// Checks both routes against the rules and the brute-force solver.
 #[track_caller]
 fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
-    let fixes = optimizer.fixes();
+    let n = optimizer.fixes().len();
     for turnpoints in [Turnpoints::Five, Turnpoints::Three] {
         let length = assert_valid(optimizer, turnpoints);
-        let expected = oracle.longest_length(fixes.len(), turnpoints.legs());
+        let expected = oracle.longest_length(n, turnpoints.legs());
         assert_le!(
             (length - expected).abs(),
             TOLERANCE,
-            "{name}: {turnpoints:?} turnpoints after {} fixes",
-            fixes.len()
+            "{name}: {turnpoints:?} turnpoints after {n} fixes"
         );
     }
 }
@@ -113,8 +112,7 @@ fn far_fix_after_a_solution() {
             }
             let start = fixes[0];
             let longitude = start.longitude() + rng.range(120., 240.);
-            let longitude = (longitude + 180.).rem_euclid(360.) - 180.;
-            fixes.push(fix(-start.latitude(), longitude, 500));
+            fixes.push(fix(-start.latitude(), wrap_longitude(longitude), 500));
             live.push(fixes[64]);
             assert!(live.rows.strides().is_empty());
             solve(&mut live);

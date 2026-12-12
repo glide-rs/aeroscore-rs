@@ -268,8 +268,8 @@ mod tests {
             let routes = optimizer.solve();
 
             // Each fix is one degree of latitude from the one before it.
-            for (route, max_legs) in [(routes.free_5_turnpoints, 6), (routes.free_3_turnpoints, 4)]
-            {
+            let routes = [(routes.free_5_turnpoints, 6), (routes.free_3_turnpoints, 4)];
+            for (route, max_legs) in routes {
                 let route = assert_some!(route);
                 let legs = i.min(max_legs);
                 assert_eq!(route.points().len(), legs + 1);

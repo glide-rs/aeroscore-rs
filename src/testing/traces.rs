@@ -1,6 +1,6 @@
 //! Generated flights.
 
-use super::{Rng, fix};
+use super::{Rng, fix, wrap_longitude};
 use crate::Fix;
 use std::f64::consts::TAU;
 
@@ -20,12 +20,9 @@ fn place((latitude, longitude): (f64, f64), offsets: &[Offset]) -> Vec<Fix> {
     offsets
         .iter()
         .map(|&(east, north, altitude)| {
-            let longitude = longitude + east / scale;
-            fix(
-                latitude + north / METERS_PER_DEGREE,
-                (longitude + 180.).rem_euclid(360.) - 180.,
-                altitude.round() as i32,
-            )
+            let latitude = latitude + north / METERS_PER_DEGREE;
+            let longitude = wrap_longitude(longitude + east / scale);
+            fix(latitude, longitude, altitude.round() as i32)
         })
         .collect()
 }
@@ -165,19 +162,20 @@ pub fn scenarios(seed: u64, n: usize) -> Vec<(String, Vec<Fix>)> {
         .collect()
 }
 
+/// Moves a fix to a random place on the globe.
+///
+/// The altitude stays the same.
+fn jump(rng: &mut Rng, original: &Fix) -> Fix {
+    let place = rng.fix();
+    fix(place.latitude(), place.longitude(), original.altitude())
+}
+
 /// Moves approximately one of `interval` fixes to a random place on the globe.
 pub fn with_jumps(rng: &mut Rng, fixes: &[Fix], interval: usize) -> Vec<Fix> {
     fixes
         .iter()
         .map(|original| match rng.index(interval) {
-            0 => {
-                let position = rng.fix();
-                fix(
-                    position.latitude(),
-                    position.longitude(),
-                    original.altitude(),
-                )
-            }
+            0 => jump(rng, original),
             _ => *original,
         })
         .collect()
@@ -206,12 +204,7 @@ pub fn long_descent_with_jumps(seed: u64, n: usize, descent: usize) -> Vec<Fix> 
         .collect();
     for _ in 0..JUMPS {
         let original = &mut fixes[rng.index(n)];
-        let position = rng.fix();
-        *original = fix(
-            position.latitude(),
-            position.longitude(),
-            original.altitude(),
-        );
+        *original = jump(&mut rng, original);
     }
     fixes
 }

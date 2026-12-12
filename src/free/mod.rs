@@ -401,9 +401,8 @@ impl FreeDistance {
         self.earliest_start = self.trace.first_valid_start(ceiling);
 
         let direct = self.trace.distance(0, fix);
-        let path = |legs| Path::at(0).extend(legs - 1, fix, direct);
-        self.prefixes
-            .push(std::array::from_fn(|i| path(i + 1).into()));
+        let prefix = |i| Path::at(0).extend(i, fix, direct).into();
+        self.prefixes.push(std::array::from_fn(prefix));
         self.summaries.push(Summary::default());
 
         // A part of the track exceeds its direct distance by at most as much as
@@ -455,29 +454,21 @@ impl FreeDistance {
     /// Stores a route if it is longer than the longest known one.
     fn improve(&mut self, turnpoints: Turnpoints, path: Path) {
         let [five, three] = &mut self.longest;
-        if turnpoints == Turnpoints::Three {
-            if path.length > three.length {
-                *three = path;
-            }
-            if path.length > five.length {
-                *five = path.pad(turnpoints.legs());
-            }
-        } else if path.length > five.length {
-            *five = path;
+        if turnpoints == Turnpoints::Three && path.length > three.length {
+            *three = path;
+        }
+        if path.length > five.length {
+            *five = path.pad(turnpoints.legs());
         }
     }
 
     fn process_queue(&mut self) {
-        let Some(&Finish {
-            fix,
-            turnpoints,
-            limit,
-        }) = self.queue.front()
-        else {
+        let Some(finish) = self.queue.front() else {
             return;
         };
-        let known = self.longest[turnpoints as usize].length;
-        if limit <= known + SEARCH_TOLERANCE {
+        let (fix, legs) = (finish.fix, finish.turnpoints.legs());
+        let known = self.longest[finish.turnpoints as usize].length;
+        if finish.limit <= known + SEARCH_TOLERANCE {
             self.queue.pop_front();
             return;
         }
@@ -485,7 +476,7 @@ impl FreeDistance {
         self.earliest_start = self.trace.first_valid_start(ceiling);
         self.rows.select(self.earliest_start, ceiling);
         self.searches_before_row = Some(self.rows.tuning.searches);
-        self.start_search(fix, turnpoints.legs(), ceiling, known);
+        self.start_search(fix, legs, ceiling, known);
     }
 
     /// Adds one sample to the row for the current finish, or detects that the
@@ -565,9 +556,8 @@ impl FreeDistance {
                 search.candidates.push(Candidate { span, bound });
             }
         }
-        search
-            .candidates
-            .sort_unstable_by(|a, b| a.bound.total_cmp(&b.bound));
+        let candidates = &mut search.candidates;
+        candidates.sort_unstable_by(|a, b| a.bound.total_cmp(&b.bound));
         search
     }
 
@@ -661,17 +651,14 @@ impl FreeDistance {
             return None;
         }
 
-        let Prefix {
-            restricted,
-            reduction,
-            ..
-        } = self.prefix(fix, legs);
+        let prefix = self.prefix(fix, legs);
+        let reduction = prefix.reduction;
         let limit = path.length - reduction.loss(ceiling);
         if limit + distance <= search.length {
             return None;
         }
-        if let Some(restricted) = restricted
-            && self.is_valid(restricted, ceiling)
+        if let Some(restricted) = prefix.restricted
+            && self.is_valid(&restricted, ceiling)
         {
             search.offer(restricted.extend(legs, search.end, distance));
             if ceiling <= reduction.ceiling && restricted.length >= limit - STORED_TOLERANCE {
@@ -693,59 +680,45 @@ impl FreeDistance {
     }
 
     fn finish_search(&mut self) {
-        let Some(Search {
-            end,
-            legs,
-            ceiling,
-            length,
-            path,
-            next_leg,
-            candidates,
-        }) = self.searches.pop()
-        else {
+        let Some(search) = self.searches.pop() else {
             return;
         };
-        self.unused.push(candidates);
+        let (end, legs) = (search.end, search.legs);
 
         if let Some(waiting) = self.searches.last_mut() {
-            if let Some(path) = path {
-                waiting.offer(path.extend(legs, waiting.end, next_leg));
+            if let Some(path) = search.path {
+                waiting.offer(path.extend(legs, waiting.end, search.next_leg));
             }
-            self.restrict_prefix(end, legs, ceiling, length, path);
-        } else if ceiling != NO_CEILING {
+            self.restrict_prefix(&search);
+        } else if search.ceiling != NO_CEILING {
             self.searches_before_row = None;
             let finish = self.queue.pop_front();
-            if let (Some(finish), Some(path)) = (finish, path) {
+            if let (Some(finish), Some(path)) = (finish, search.path) {
                 self.improve(finish.turnpoints, path);
             }
-        } else if let Some(path) = path {
+        } else if let Some(path) = search.path {
             if legs <= PREFIX_LEGS {
                 self.prefixes[end][legs - 1] = path.into();
             } else {
                 self.consider(end, Turnpoints::Five, path);
             }
         }
+        self.unused.push(search.candidates);
     }
 
     /// Stores the result of a search with a ceiling for a prefix.
     ///
-    /// `length` is an upper bound in meters for the valid prefixes, also if the
-    /// search found no path. It is correct within the tolerance of the
+    /// The length of the search is an upper bound for the valid prefixes, also
+    /// if the search found no path. It is correct within the tolerance of the
     /// searches, see [`Self::upper_bound()`].
-    fn restrict_prefix(
-        &mut self,
-        end: usize,
-        legs: usize,
-        ceiling: i32,
-        length: f64,
-        path: Option<Path>,
-    ) {
+    fn restrict_prefix(&mut self, search: &Search) {
+        let (end, legs) = (search.end, search.legs);
         let prefix = &mut self.prefixes[end][legs - 1];
         prefix.reduction = Reduction {
-            ceiling,
-            loss: prefix.path.length - length,
+            ceiling: search.ceiling,
+            loss: prefix.path.length - search.length,
         };
-        prefix.restricted = path.or(prefix.restricted);
+        prefix.restricted = search.path.or(prefix.restricted);
 
         for span in Span::containing(end, self.done) {
             let [a, b] = span.halves().map(|half| self.reduction(half, legs));
@@ -761,16 +734,14 @@ impl FreeDistance {
     /// than the longest one by k times [`SEARCH_TOLERANCE`], and the bound does
     /// not include this difference.
     fn upper_bound(&self, span: Span, search: &Search) -> f64 {
-        let legs = search.legs - 1;
-        let ceiling = search.ceiling;
+        let (end, legs, ceiling) = (search.end, search.legs - 1, search.ceiling);
         let start_excluded = span.last() < self.earliest_start
             || (legs == 0 && self.lowest_altitude(span) > ceiling);
         if ceiling != NO_CEILING && start_excluded {
             return f64::NEG_INFINITY;
         }
 
-        let via =
-            |fix: usize| self.path_length(fix, legs) + self.trace.max_distance(fix, search.end);
+        let via = |fix| self.path_length(fix, legs) + self.trace.max_distance(fix, end);
         let mut bound = match span.len {
             1 => via(span.start),
             2 => via(span.start).max(via(span.last())),
@@ -783,14 +754,14 @@ impl FreeDistance {
         if ceiling != NO_CEILING && legs > 0 {
             bound -= self.reduction(span, legs).loss(ceiling);
             let start = self.earliest_start;
-            let row_bound = (self.rows).upper_bound(&self.trace, span, legs, search.end, start);
+            let row_bound = self.rows.upper_bound(&self.trace, span, legs, end, start);
             bound = bound.min(row_bound);
             // The prefix is not longer than the track from the earliest valid
             // start to the turnpoint. A detour along the track to the last fix
             // of the span does not shorten the last leg.
             let last = span.last();
             let track = self.trace.track(start, last) + BOUND_PADDING;
-            bound = bound.min(track + self.trace.max_distance(last, search.end));
+            bound = bound.min(track + self.trace.max_distance(last, end));
         }
         bound
     }

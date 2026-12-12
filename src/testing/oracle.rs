@@ -121,8 +121,8 @@ mod tests {
         let ellipsoid = Ellipsoid::wgs84();
         (last..fixes.len())
             .map(|next| {
-                ellipsoid.distance(&fixes[last], &fixes[next])
-                    + enumerate(fixes, start, next, legs - 1)
+                let leg = ellipsoid.distance(&fixes[last], &fixes[next]);
+                leg + enumerate(fixes, start, next, legs - 1)
             })
             .fold(f64::NEG_INFINITY, f64::max)
     }

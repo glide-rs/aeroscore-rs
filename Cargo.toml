@@ -8,6 +8,7 @@ edition = "2024"
 
 [dependencies]
 geographiclib-rs = { version = "0.2.7", default-features = false }
+thiserror = "2.0.21"
 
 [dev-dependencies]
 claims = "=0.8.0"

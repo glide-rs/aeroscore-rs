@@ -87,9 +87,7 @@ mod tests {
 
         let padded = path.pad(2);
         assert_eq!(padded.length, 30.);
-        assert_eq!(
-            padded.fixes(MAX_LEGS).collect::<Vec<_>>(),
-            [3, 3, 3, 3, 3, 5, 8]
-        );
+        let fixes: Vec<_> = padded.fixes(MAX_LEGS).collect();
+        assert_eq!(fixes, [3, 3, 3, 3, 3, 5, 8]);
     }
 }
