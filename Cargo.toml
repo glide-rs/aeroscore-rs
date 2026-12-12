@@ -5,3 +5,6 @@ description = "Algorithms for Glider Pilots"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
 edition = "2024"
+
+[dev-dependencies]
+claims = "=0.8.0"
