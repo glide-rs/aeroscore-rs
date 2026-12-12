@@ -689,59 +689,45 @@ impl FreeDistance {
     }
 
     fn finish_search(&mut self) {
-        let Some(Search {
-            end,
-            legs,
-            ceiling,
-            length,
-            path,
-            next_leg,
-            candidates,
-        }) = self.searches.pop()
-        else {
+        let Some(search) = self.searches.pop() else {
             return;
         };
-        self.unused.push(candidates);
+        let (end, legs) = (search.end, search.legs);
 
         if let Some(waiting) = self.searches.last_mut() {
-            if let Some(path) = path {
-                waiting.offer(path.extend(legs, waiting.end, next_leg));
+            if let Some(path) = search.path {
+                waiting.offer(path.extend(legs, waiting.end, search.next_leg));
             }
-            self.restrict_prefix(end, legs, ceiling, length, path);
-        } else if ceiling != NO_CEILING {
+            self.restrict_prefix(&search);
+        } else if search.ceiling != NO_CEILING {
             self.searches_before_row = None;
             let finish = self.queue.pop_front();
-            if let (Some(finish), Some(path)) = (finish, path) {
+            if let (Some(finish), Some(path)) = (finish, search.path) {
                 self.improve(finish.turnpoints, path);
             }
-        } else if let Some(path) = path {
+        } else if let Some(path) = search.path {
             if legs <= PREFIX_LEGS {
                 self.prefixes[end][legs - 1] = path.into();
             } else {
                 self.consider(end, Turnpoints::Five, path);
             }
         }
+        self.unused.push(search.candidates);
     }
 
     /// Stores the result of a search with a ceiling for a prefix.
     ///
-    /// `length` is an upper bound in meters for the valid prefixes, also if the
-    /// search found no path. It is correct within the tolerance of the
+    /// The length of the search is an upper bound for the valid prefixes, also
+    /// if the search found no path. It is correct within the tolerance of the
     /// searches, see [`Self::upper_bound()`].
-    fn restrict_prefix(
-        &mut self,
-        end: usize,
-        legs: usize,
-        ceiling: i32,
-        length: f64,
-        path: Option<Path>,
-    ) {
+    fn restrict_prefix(&mut self, search: &Search) {
+        let (end, legs) = (search.end, search.legs);
         let prefix = &mut self.prefixes[end][legs - 1];
         prefix.reduction = Reduction {
-            ceiling,
-            loss: prefix.path.length - length,
+            ceiling: search.ceiling,
+            loss: prefix.path.length - search.length,
         };
-        prefix.restricted = path.or(prefix.restricted);
+        prefix.restricted = search.path.or(prefix.restricted);
 
         for span in Span::containing(end, self.done) {
             let [a, b] = span.halves().map(|half| self.reduction(half, legs));
