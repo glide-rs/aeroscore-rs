@@ -1,5 +1,4 @@
-use std::error::Error;
-use std::fmt;
+use thiserror::Error;
 
 /// One recorded position of a flight.
 ///
@@ -60,26 +59,12 @@ impl Fix {
 
 /// The error of [`Fix::new()`] for a latitude or longitude outside its valid
 /// range.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Error)]
+#[error("invalid coordinates: latitude {latitude}, longitude {longitude}")]
 pub struct InvalidCoordinates {
     latitude: f64,
     longitude: f64,
 }
-
-impl fmt::Display for InvalidCoordinates {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            latitude,
-            longitude,
-        } = self;
-        write!(
-            f,
-            "invalid coordinates: latitude {latitude}, longitude {longitude}"
-        )
-    }
-}
-
-impl Error for InvalidCoordinates {}
 
 #[cfg(test)]
 mod tests {
