@@ -96,10 +96,7 @@ mod tests {
             assert_err!(Fix::new(latitude, longitude, 0));
         }
 
-        let error = assert_err!(Fix::new(91.5, 6., 0));
-        assert_eq!(
-            error.to_string(),
-            "invalid coordinates: latitude 91.5, longitude 6"
-        );
+        let message = assert_err!(Fix::new(91.5, 6., 0)).to_string();
+        assert_eq!(message, "invalid coordinates: latitude 91.5, longitude 6");
     }
 }

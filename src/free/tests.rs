@@ -13,15 +13,14 @@ const TOLERANCE: f64 = 0.005;
 /// Checks both routes against the rules and the brute-force solver.
 #[track_caller]
 fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
-    let fixes = optimizer.fixes();
+    let n = optimizer.fixes().len();
     for turnpoints in [Turnpoints::Five, Turnpoints::Three] {
         let length = assert_valid(optimizer, turnpoints);
-        let expected = oracle.longest_length(fixes.len(), turnpoints.legs());
+        let expected = oracle.longest_length(n, turnpoints.legs());
         assert_le!(
             (length - expected).abs(),
             TOLERANCE,
-            "{name}: {turnpoints:?} turnpoints after {} fixes",
-            fixes.len()
+            "{name}: {turnpoints:?} turnpoints after {n} fixes"
         );
     }
 }
