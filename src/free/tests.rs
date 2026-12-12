@@ -2,7 +2,7 @@ use super::rows::Tuning;
 use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::oracle::Oracle;
-use crate::testing::{Rng, fix, traces};
+use crate::testing::{Rng, fix, traces, wrap_longitude};
 use claims::assert_le;
 
 /// The largest permitted error in meters.
@@ -113,8 +113,7 @@ fn far_fix_after_a_solution() {
             }
             let start = fixes[0];
             let longitude = start.longitude() + rng.range(120., 240.);
-            let longitude = (longitude + 180.).rem_euclid(360.) - 180.;
-            fixes.push(fix(-start.latitude(), longitude, 500));
+            fixes.push(fix(-start.latitude(), wrap_longitude(longitude), 500));
             live.push(fixes[64]);
             assert!(live.rows.strides().is_empty());
             solve(&mut live);

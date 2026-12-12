@@ -1,6 +1,6 @@
 //! Generated flights.
 
-use super::{Rng, fix};
+use super::{Rng, fix, wrap_longitude};
 use crate::Fix;
 use std::f64::consts::TAU;
 
@@ -20,12 +20,9 @@ fn place((latitude, longitude): (f64, f64), offsets: &[Offset]) -> Vec<Fix> {
     offsets
         .iter()
         .map(|&(east, north, altitude)| {
-            let longitude = longitude + east / scale;
-            fix(
-                latitude + north / METERS_PER_DEGREE,
-                (longitude + 180.).rem_euclid(360.) - 180.,
-                altitude.round() as i32,
-            )
+            let latitude = latitude + north / METERS_PER_DEGREE;
+            let longitude = wrap_longitude(longitude + east / scale);
+            fix(latitude, longitude, altitude.round() as i32)
         })
         .collect()
 }

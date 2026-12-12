@@ -149,7 +149,7 @@ pub fn max_distance(chord: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Rng, fix};
+    use crate::testing::{Rng, fix, wrap_longitude};
     use claims::{assert_ge, assert_le};
 
     /// The longest possible chord in meters.
@@ -212,7 +212,7 @@ mod tests {
             let offset = 10f64.powf(rng.range(-6., 1.));
             let antipode = fix(
                 (-a.latitude() + rng.range(-offset, offset)).clamp(-90., 90.),
-                (a.longitude() + 180. + rng.range(-offset, offset) + 180.).rem_euclid(360.) - 180.,
+                wrap_longitude(a.longitude() + 180. + rng.range(-offset, offset)),
                 0,
             );
             assert_bounded(&ellipsoid, a, antipode);

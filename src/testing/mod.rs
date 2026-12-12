@@ -8,6 +8,11 @@ pub fn fix(latitude: f64, longitude: f64, altitude: i32) -> Fix {
     Fix::new(latitude, longitude, altitude).unwrap()
 }
 
+/// Returns the same longitude in the range from -180 to 180 degrees.
+pub fn wrap_longitude(longitude: f64) -> f64 {
+    (longitude + 180.).rem_euclid(360.) - 180.
+}
+
 /// A SplitMix64 random number generator.
 ///
 /// A seed gives the same random numbers on all platforms. The generated flights
