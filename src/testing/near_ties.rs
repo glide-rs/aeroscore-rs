@@ -2,6 +2,8 @@
 //!
 //! Such flights can need much more time than recorded flights of the same
 //! length.
+//!
+//! The benchmarks include this file, so it can use only the public API.
 
 use crate::Fix;
 
