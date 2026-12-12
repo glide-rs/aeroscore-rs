@@ -2,7 +2,7 @@
 aeroscore
 ==============================================================================
 
-[![Build Status](https://travis-ci.org/Turbo87/aeroscore-rs.svg?branch=master)](https://travis-ci.org/Turbo87/aeroscore-rs)
+[![CI](https://github.com/glide-rs/aeroscore-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/glide-rs/aeroscore-rs/actions/workflows/ci.yml)
 
 Algorithms for Glider Pilots
 
