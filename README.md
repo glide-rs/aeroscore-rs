@@ -5,9 +5,10 @@ aeroscore
 
 Algorithms for Glider Pilots
 
-`aeroscore` finds the best free distance routes of a glider flight for online
-contests such as WeGlide and OLC. It works during the flight: add one GPS fix at
-a time, and get the current best routes after each fix.
+`aeroscore` finds the best free distance routes, the largest FAI triangle, and
+the best out-and-return of a glider flight for online contests such as WeGlide
+and OLC. It works during the flight: add one GPS fix at a time, and get the
+current best routes after each fix.
 
 
 Features
@@ -15,7 +16,9 @@ Features
 
 - Free distance with at most 5 turnpoints (WeGlide Free, OLC Classic) and with
   at most 3 turnpoints (DMSt)
-- Distances on the WGS84 ellipsoid, within 1 m of the greatest possible distance
+- The largest FAI triangle and the best out-and-return, with at most 1 km between
+  the start and the finish
+- Distances on the WGS84 ellipsoid, with an accuracy of 1 m
 - The 1000 m rule: the start altitude is lower than the finish altitude plus
   1000 m
 - Calculations that can be interrupted and continued
@@ -23,7 +26,7 @@ Features
 A contest server can give a different result, for example if it uses another
 altitude source or selects the route in a flat projection.
 
-Triangles, points, and other contest scores are not supported.
+Points and combined contest scores are not supported.
 
 
 Usage
@@ -47,6 +50,9 @@ fn main() -> Result<(), aeroscore::InvalidCoordinates> {
             println!("fix {}: {:?}", point.index, point.fix);
         }
     }
+    if let Some(triangle) = routes.triangle {
+        println!("FAI triangle: {:.1} km", triangle.distance() / 1000.);
+    }
 
     Ok(())
 }
@@ -63,6 +69,10 @@ Recorded flights with 28,000 to 44,000 fixes need 0.7 to 1.9 seconds on an Apple
 M2 Pro. These flights are 8 to 12 hours long, with one fix for each second.
 During a flight, the calculation after a new fix usually needs less than 0.1 ms.
 The slowest measured one needed 162 ms.
+
+The triangle and the out-and-return add at most 0.06 seconds for a recorded
+flight with up to 54,000 fixes. With a calculation after each fix, they add at
+most 0.8 seconds in total and 11 ms for one fix.
 
 The calculation time has no fixed limit. Long generated flights with many routes
 of almost the same distance can need minutes.
