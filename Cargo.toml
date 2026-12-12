@@ -2,6 +2,6 @@
 name = "aeroscore"
 version = "0.0.0"
 description = "Algorithms for Glider Pilots"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
 edition = "2024"
