@@ -122,6 +122,20 @@ fn complete_flights() {
     });
 }
 
+/// Calculates the routes after each fix.
+#[test]
+#[ignore = "slow, runs in a separate CI job"]
+fn flights_in_progress() {
+    glob!("flights/*.igc.gz", |path| {
+        let mut optimizer = ContestOptimizer::new();
+        for fix in fixes(path) {
+            optimizer.push(fix);
+            optimizer.solve();
+        }
+        assert_distances(path, &solve(&mut optimizer));
+    });
+}
+
 fn has_personal_data(record: &Record) -> bool {
     match record {
         Record::A(logger) => logger.serial.as_bytes() != b"XXX",
