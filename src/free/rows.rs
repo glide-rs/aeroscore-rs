@@ -154,6 +154,8 @@ struct Row {
     ceiling: i32,
     /// The finish of the latest [`Rows::prepare()`] call for this row.
     finish: usize,
+    /// The last sample to which a valid start can round.
+    last_start: Option<usize>,
     /// The upper bounds in meters at each sample for each number of legs.
     ///
     /// They include the charge of the sample for the next leg.
@@ -401,6 +403,8 @@ impl Row {
         let mut neighbors = fix.saturating_sub(self.stride)..=fix + self.stride;
         if neighbors.all(|i| trace.altitude(i) > self.ceiling) {
             lengths[0] = INVALID_START;
+        } else {
+            self.last_start = Some(sample);
         }
         self.lengths.push(lengths);
         self.sample_span_errors.push([0.; MAX_LEGS]);
@@ -467,8 +471,9 @@ impl Row {
         }
         let errors = &self.sample_span_errors[span.middle()];
         let can_improve = span.ends().into_iter().any(|i| {
+            let lengths = self.interpolation_lengths(i);
             let distance = trace.max_distance(self.fix(i), end);
-            (0..MAX_LEGS - 1).any(|k| self.lengths[i][k] + distance + errors[k] > longest[k])
+            (0..MAX_LEGS - 1).any(|k| lengths[k] + distance + errors[k] > longest[k])
         });
         if can_improve {
             for half in span.halves() {
@@ -477,16 +482,30 @@ impl Row {
         }
     }
 
+    /// Interpolating between [`INVALID_START`] and a valid start can give an
+    /// error of nearly a billion meters. Raising the invalid length to zero
+    /// still gives an upper bound. Single samples keep the invalid length.
+    fn interpolation_lengths(&self, sample: usize) -> [f64; MAX_LEGS] {
+        let mut lengths = self.lengths[sample];
+        lengths[0] = lengths[0].max(0.);
+        lengths
+    }
+
     /// Calculates [`Self::sample_span_errors`] for the spans of samples that
     /// end at a new sample.
     fn update_sample_span_errors(&mut self, trace: &Trace, sample: usize) {
         for span in Span::containing(sample, sample + 1) {
-            self.sample_span_errors[span.middle()] = span.interpolation_error(
+            let mut errors = span.interpolation_error(
                 trace.slope(),
                 |i| trace.position(self.fix(i)),
-                |i| self.lengths[i],
+                |i| self.interpolation_lengths(i),
                 |half| self.sample_span_errors[half.middle()],
             );
+            // A span without a start can only improve paths with a turnpoint.
+            if self.last_start.is_none_or(|i| i < span.start) {
+                errors[0] = f64::NEG_INFINITY;
+            }
+            self.sample_span_errors[span.middle()] = errors;
         }
     }
 
@@ -532,8 +551,35 @@ fn deviation(trace: &Trace, left: usize, right: usize, fix: usize) -> f64 {
 mod tests {
     use super::*;
     use crate::Fix;
-    use crate::testing::{Rng, traces};
+    use crate::testing::{Rng, fix, traces};
     use claims::assert_ge;
+
+    #[test]
+    fn starts_inside_a_span_with_invalid_ends() {
+        let mut trace = Trace::new();
+        for i in 0..66 {
+            let altitude = if i == 0 || i == 21 { 500 } else { 2000 };
+            let longitude = match i {
+                8 => 10.,
+                21 => 9.,
+                _ => 8.,
+            };
+            trace.push(fix(50., longitude, altitude));
+        }
+        let mut row = Row {
+            stride: 1,
+            ceiling: 1000,
+            ..Row::default()
+        };
+        for end in 0..65 {
+            row.push(&trace);
+            let longest = (0..end)
+                .filter(|&i| i <= 1 || (20..=22).contains(&i))
+                .map(|i| trace.max_distance(i, end))
+                .fold(0., f64::max);
+            assert_eq!(row.lengths[end][1], longest, "sample {end}");
+        }
+    }
 
     /// Returns the lengths in meters of the longest prefixes with a valid start
     /// to each fix.
