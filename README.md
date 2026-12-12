@@ -1,4 +1,3 @@
-
 aeroscore
 ==============================================================================
 
@@ -12,21 +11,6 @@ optimization, and competition scoring.
 
 Please note that this is work in progress and the above statement is mostly
 wishful thinking for now!
-
-
-Usage
-------------------------------------------------------------------------------
-
-```rust
-extern crate aeroscore;
-
-use aeroscore::olc;
-
-fn main() {
-    // ...
-    let result = olc::solve_classic(&gps_fixes);
-}
-```
 
 
 License

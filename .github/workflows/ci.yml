@@ -26,6 +26,4 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: cargo fetch --locked
-      # The optimizer tests are too slow without optimizations
-      - run: cargo test --release
-      - run: cargo bench --no-run
+      - run: cargo test
