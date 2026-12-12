@@ -1,27 +1,31 @@
-//! The best out-and-return of a growing flight.
+//! The largest FAI triangle and the best out-and-return of a growing flight.
 //!
-//! This is a *closed* route: the finish is at most [`MAX_CLOSING_DISTANCE`]
-//! away from the start. The 1000 m rule also applies to it. A [`Window`] is
+//! Both are *closed* routes: the finish is at most [`MAX_CLOSING_DISTANCE`]
+//! away from the start. The 1000 m rule also applies to them. A [`Window`] is
 //! the part of the flight from a start to a finish that obey both rules.
 //!
 //! [`MAX_CLOSING_DISTANCE`]: crate::rules::MAX_CLOSING_DISTANCE
 //!
-//! An out-and-return has one turnpoint. The best one has the longest *outbound
-//! leg* from the start to the turnpoint. Its finish is the one with the
-//! shortest *return leg* from the turnpoint to the finish. The distance is two
-//! times the longer leg.
+//! - A *triangle* has three turnpoints inside a window. Its shape must obey the
+//!   rules in the [`triangle`] module. The best one has the greatest
+//!   *perimeter*, the sum of the distances between the turnpoints.
+//! - An *out-and-return* has one turnpoint. The best one has the longest
+//!   *outbound leg* from the start to the turnpoint. Its finish is the one with
+//!   the shortest *return leg* from the turnpoint to the finish. The distance
+//!   is two times the longer leg.
 //!
-//! The distance is thus not the quantity that the search maximizes. A later
-//! finish with a shorter return leg can make the distance smaller.
+//! The distance of the out-and-return is thus not the quantity that the search
+//! maximizes. A later finish with a shorter return leg can make the distance
+//! smaller.
 //!
 //! # Search
 //!
 //! The [`Tree`] groups fixes by their place. A *candidate* is a combination of
-//! two nodes, for all routes that use one fix from each node. A search starts
-//! with the root in each position. It drops a candidate if an upper bound shows
-//! that no route in it is better than the best known one, or if the time ranges
-//! of the nodes exclude all windows. Otherwise, it splits a node and examines
-//! the parts, down to single fixes.
+//! two or three nodes, for all routes that use one fix from each node. A search
+//! starts with the root in each position. It drops a candidate if an upper
+//! bound shows that no route in it is better than the best known one, or if the
+//! time ranges of the nodes exclude all windows. Otherwise, it splits a node
+//! and examines the parts, down to single fixes.
 //!
 //! Nodes at the same place can overlap in time. The time ranges then exclude
 //! less, but they never exclude a valid route. At single fixes, all checks are
@@ -30,21 +34,36 @@
 //! # Stages
 //!
 //! The first calculation processes all fixes so far together. It finds the
-//! latest finish for each start. A route is possible if its turnpoint is not
-//! after the latest finish of its start. One search then covers all windows.
+//! latest finish for each start. A route is possible if its last turnpoint is
+//! not after the latest finish of a start at or before the first turnpoint. One
+//! search then covers all windows.
 //!
 //! Each later fix is the finish of one new window, from the earliest possible
-//! start to this fix. All other new windows are parts of it. A new search is
-//! only necessary for routes that were not possible with an earlier finish. A
-//! longer outbound leg always belongs to such a route, because the search for
-//! the earlier finish would have found it otherwise.
+//! start to this fix. All other new windows are parts of it. Only these routes
+//! are new:
 //!
-//! New fixes wait until the active search is complete, so the tree does not
-//! change during a search.
+//! - Out-and-returns that were not possible with an earlier finish. A longer
+//!   outbound leg always belongs to such a route, because the search for the
+//!   earlier finish would have found it otherwise.
+//! - Triangles that are not inside an older window. The new window usually
+//!   overlaps with older ones. All triangles in the longest overlap are
+//!   *settled*. The new search needs at least one turnpoint outside of it.
+//!
+//! The list of windows contains no window that is a part of another one.
+//! Their starts and finishes are thus both in increasing order. The windows
+//! that start inside the new one, and the last one that starts before it,
+//! include the longest overlap: earlier windows also have earlier finishes.
+//!
+//! New fixes wait until the active searches are complete, so the tree and the
+//! windows do not change during a search.
 //!
 //! # Accuracy
 //!
-//! The outbound leg is the longest one, except for rounding errors.
+//! The outbound leg is the longest one, except for rounding errors. The search
+//! for a triangle drops triangles that are at most
+//! [`SEARCH_TOLERANCE`](triangle::SEARCH_TOLERANCE) larger than the largest
+//! known one. This perimeter never decreases, so the result is at most this
+//! tolerance below the optimum, also after many updates.
 //!
 //! If several outbound legs have exactly the same length, the result can be any
 //! of them. Each one can have another return leg and thus another distance. The
@@ -55,26 +74,28 @@
 //! The memory is proportional to the number of fixes n. The index has fewer
 //! than 2n nodes, and the number of candidates in memory has a fixed limit. The
 //! time has no useful limit: if no bound excluded anything, one new fix could
-//! need time proportional to n². Recorded flights, long waits, and repeated
+//! need time proportional to n³. Recorded flights, long waits, and repeated
 //! circles usually need some microseconds.
 
 mod out_and_return;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod triangle;
 
 use crate::Fix;
 use out_and_return::OutAndReturn;
 use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use tree::{NodeId, Tree};
 
-/// Finds the best out-and-return.
+/// Finds the largest FAI triangle and the best out-and-return.
 pub struct ClosedRoutes {
     tree: Tree,
     stage: Stage,
     /// The windows that are not a part of another window, in time order.
     ///
-    /// Used only in the first calculation.
+    /// Windows with only one fix can be missing.
     windows: Vec<Window>,
 
     /// The pairs that the search for an out-and-return has to examine, with the
@@ -86,7 +107,25 @@ pub struct ClosedRoutes {
     longest_step: f64,
     out_and_return: OutAndReturn,
 
-    /// The number of fixes at the last update of the [center](Tree#center).
+    /// The triples that the search for a triangle has to examine, with the next
+    /// one at the end.
+    triples: Vec<Candidate<3>>,
+    /// Further triples, which the search examines when `triples` is empty.
+    ///
+    /// The triple with the largest bound comes first. This finds a large
+    /// triangle early, so that its perimeter excludes many other triples.
+    best_triples: BinaryHeap<Candidate<3>>,
+    /// The perimeter of the largest known triangle in meters, or 0.
+    perimeter: f64,
+    /// The start, the turnpoints, and the finish of the largest known triangle.
+    triangle: Option<[u32; 5]>,
+
+    /// `true` if the searches use the bounds from the [center](Tree#center).
+    ///
+    /// They need more time than the other ones, and they help only if the
+    /// flight repeats small circles.
+    use_radius: bool,
+    /// The number of fixes at the last update of the center.
     centered_fixes: u32,
 }
 
@@ -99,7 +138,11 @@ enum Stage {
     /// Searches the routes of the first calculation in all windows.
     SearchAllWindows,
     /// Searches the routes that a new fix makes possible.
-    SearchNewWindow { window: Window },
+    SearchNewWindow {
+        window: Window,
+        /// The part of the window without new triangles.
+        settled: Window,
+    },
 }
 
 /// The fixes from a possible start to a possible finish.
@@ -162,6 +205,11 @@ impl ClosedRoutes {
             pairs: Vec::new(),
             longest_step: 0.,
             out_and_return: OutAndReturn::default(),
+            triples: Vec::new(),
+            best_triples: BinaryHeap::new(),
+            perimeter: 0.,
+            triangle: None,
+            use_radius: true,
             centered_fixes: 0,
         }
     }
@@ -178,9 +226,20 @@ impl ClosedRoutes {
         let is_searching = match self.stage {
             Stage::IndexFixes => !self.tree.fixes().is_empty(),
             Stage::FindFinishes { .. } => true,
-            Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => !self.pairs.is_empty(),
+            Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => {
+                !self.pairs.is_empty() || !self.triples.is_empty() || !self.best_triples.is_empty()
+            }
         };
         !is_searching && self.tree.is_complete()
+    }
+
+    /// Returns the perimeter in meters of the largest known triangle, and the
+    /// indices of its start, turnpoints, and finish.
+    ///
+    /// Also before the calculation is complete, the triangle obeys all rules.
+    pub fn triangle(&self) -> Option<(f64, [usize; 5])> {
+        let triangle = self.triangle?;
+        Some((self.perimeter, triangle.map(|fix| fix as usize)))
     }
 
     /// Returns the distance in meters of the best known out-and-return, and the
@@ -200,6 +259,8 @@ impl ClosedRoutes {
     pub fn step(&mut self) {
         if let Some(pair) = self.pairs.pop() {
             self.examine_pair(pair);
+        } else if let Some(triple) = self.triples.pop().or_else(|| self.best_triples.pop()) {
+            self.examine_triple(triple);
         } else {
             match self.stage {
                 Stage::IndexFixes if !self.tree.is_complete() => {
@@ -238,6 +299,7 @@ impl ClosedRoutes {
         if let Some(&window) = longest_window {
             self.move_center(window);
             let root = self.tree.root();
+            self.best_triples.push(Candidate::unbounded([root; 3]));
             self.pairs.push(Candidate::unbounded([root; 2]));
             // The search examines this pair first. It usually finds a long
             // outbound leg, which then excludes many other pairs.
@@ -246,22 +308,51 @@ impl ClosedRoutes {
         }
     }
 
-    /// Adds one fix after the first calculation, and starts the search for the
-    /// routes that it makes possible.
+    /// Adds one fix after the first calculation, and starts the searches for
+    /// the routes that it makes possible.
     fn add_fix(&mut self) {
         let finish = self.tree.index_next_fix();
         let start = self.tree.earliest_start(finish);
         self.update_finish(finish);
 
         let window = Window { start, finish };
-        self.stage = Stage::SearchNewWindow { window };
-        if start < finish {
-            // An update needs time proportional to the number of fixes.
-            if finish >= 2 * self.centered_fixes {
-                self.move_center(window);
-            }
+        let settled = if start < finish {
             self.pairs.push(Candidate::unbounded([self.tree.root(); 2]));
+            self.add_window(window)
+        } else {
+            window
+        };
+        self.stage = Stage::SearchNewWindow { window, settled };
+        if window.len() >= 3 {
+            self.search_triangles(window, settled);
         }
+    }
+
+    /// Adds a window to the list, and removes the older windows that are a part
+    /// of it.
+    ///
+    /// Returns the longest overlap with an older window.
+    fn add_window(&mut self, window: Window) -> Window {
+        // Without an overlap, this window has no fixes.
+        let mut overlap = Window {
+            start: window.finish,
+            finish: window.finish - 1,
+        };
+        while let Some(&older) = self.windows.last() {
+            let common = Window {
+                start: older.start.max(window.start),
+                finish: older.finish,
+            };
+            if common.len() > overlap.len() {
+                overlap = common;
+            }
+            if older.start < window.start {
+                break;
+            }
+            self.windows.pop();
+        }
+        self.windows.push(window);
+        overlap
     }
 
     /// Moves the center to the middle of a window.

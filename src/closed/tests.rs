@@ -1,7 +1,11 @@
 use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::{Rng, fix, local_flights, traces};
-use claims::{assert_ge, assert_le};
+use claims::{assert_ge, assert_le, assert_none, assert_some};
+
+/// The largest permitted difference in meters between the perimeters of two
+/// calculations for the same flight.
+const TRIANGLE_TOLERANCE: f64 = 1.;
 
 /// Returns a fix near the equator from its offsets in meters.
 fn offset(east: f64, north: f64, altitude: i32) -> Fix {
@@ -38,12 +42,12 @@ fn one_fix_at_a_time(fixes: &[Fix]) -> ClosedRoutes {
 
 const MODES: [fn(&[Fix]) -> ClosedRoutes; 2] = [from_scratch, one_fix_at_a_time];
 
-/// Checks that the route obeys the rules, and returns the length of the
-/// outbound leg in meters.
+/// Checks that both routes of the first `n` fixes obey the rules, and returns
+/// the perimeter and the length of the outbound leg in meters.
 ///
 /// Interim routes do not need the finish with the shortest return leg.
 #[track_caller]
-fn assert_valid(routes: &ClosedRoutes, fixes: &[Fix], name: &str) -> f64 {
+fn assert_valid(routes: &ClosedRoutes, fixes: &[Fix], name: &str) -> [f64; 2] {
     let ellipsoid = Ellipsoid::wgs84();
     let distance = |a: usize, b: usize| ellipsoid.distance(&fixes[a], &fixes[b]);
     let assert_closed = |start: usize, finish: usize| {
@@ -55,6 +59,22 @@ fn assert_valid(routes: &ClosedRoutes, fixes: &[Fix], name: &str) -> f64 {
         );
     };
 
+    let perimeter = routes.triangle().map_or(0., |(perimeter, route)| {
+        let [start, a, b, c, finish] = route;
+        assert!(
+            start <= a && a < b && b < c && c <= finish,
+            "{name}: {route:?}"
+        );
+        assert_closed(start, finish);
+        let mut legs = [distance(a, b), distance(b, c), distance(a, c)];
+        assert_eq!(perimeter, legs.iter().sum::<f64>(), "{name}");
+        legs.sort_unstable_by(f64::total_cmp);
+        let [shortest, _, longest] = legs.map(|leg| leg / perimeter);
+        let is_large = perimeter >= 500_000. && shortest >= 0.25 && longest <= 0.45;
+        assert!(shortest >= 0.28 || is_large, "{name}: {legs:?}");
+        perimeter
+    });
+
     let (length, route) = routes.out_and_return();
     let [start, turnpoint, finish] = route;
     assert!(
@@ -64,7 +84,7 @@ fn assert_valid(routes: &ClosedRoutes, fixes: &[Fix], name: &str) -> f64 {
     assert_closed(start, finish);
     let [outbound, inbound] = [distance(start, turnpoint), distance(turnpoint, finish)];
     assert_eq!(length, 2. * outbound.max(inbound), "{name}");
-    outbound
+    [perimeter, outbound]
 }
 
 /// Checks that no other finish has a shorter return leg.
@@ -83,22 +103,29 @@ fn assert_nearest_finish(routes: &ClosedRoutes, fixes: &[Fix], name: &str) {
     }
 }
 
+#[track_caller]
+fn assert_same_distances(a: [f64; 2], b: [f64; 2], name: &str) {
+    assert_le!((a[0] - b[0]).abs(), TRIANGLE_TOLERANCE, "{name}");
+    assert_eq!(a[1], b[1], "{name}");
+}
+
 /// Compares a calculation after each fix with calculations from scratch.
 fn check(name: &str, fixes: &[Fix]) {
     let mut routes = ClosedRoutes::new();
-    let mut previous = 0.;
+    let mut previous = [0.; 2];
     for (i, &fix) in fixes.iter().enumerate() {
         routes.push(fix);
         solve(&mut routes);
         let fixes = &fixes[..=i];
-        let outbound = assert_valid(&routes, fixes, name);
+        let distances = assert_valid(&routes, fixes, name);
         assert_nearest_finish(&routes, fixes, name);
-        assert_ge!(outbound, previous, "{name}");
+        assert_ge!(distances[0], previous[0], "{name}");
+        assert_ge!(distances[1], previous[1], "{name}");
 
         let scratch = from_scratch(fixes);
         assert_nearest_finish(&scratch, fixes, name);
-        assert_eq!(outbound, assert_valid(&scratch, fixes, name), "{name}");
-        previous = outbound;
+        assert_same_distances(distances, assert_valid(&scratch, fixes, name), name);
+        previous = distances;
     }
 }
 
@@ -121,7 +148,7 @@ fn interrupted_calculations() {
         let mut rng = Rng::new(seed);
         for (name, fixes) in traces::scenarios(seed, 200) {
             let mut routes = ClosedRoutes::new();
-            let mut previous = 0.;
+            let mut previous = [0.; 2];
             let mut n = 0;
             while n < fixes.len() || !routes.is_final() {
                 while n < fixes.len() && (n == 0 || rng.unit() < 0.6) {
@@ -133,19 +160,20 @@ fn interrupted_calculations() {
                         routes.step();
                     }
                 }
-                let outbound = assert_valid(&routes, &fixes[..n], &name);
-                assert_ge!(outbound, previous, "{name}");
-                previous = outbound;
+                let distances = assert_valid(&routes, &fixes[..n], &name);
+                assert_ge!(distances[0], previous[0], "{name}");
+                assert_ge!(distances[1], previous[1], "{name}");
+                previous = distances;
             }
             assert_nearest_finish(&routes, &fixes, &name);
             let scratch = assert_valid(&from_scratch(&fixes), &fixes, &name);
-            assert_eq!(previous, scratch, "{name}");
+            assert_same_distances(previous, scratch, &name);
         }
     }
 }
 
 #[test]
-fn turnpoint_at_the_finish() {
+fn turnpoints_at_the_start_and_the_finish() {
     let fixes = [
         offset(0., 0., 0),
         offset(800., 0., 0),
@@ -153,6 +181,9 @@ fn turnpoint_at_the_finish() {
     ];
     for solve in MODES {
         let routes = solve(&fixes);
+        let (perimeter, route) = assert_some!(routes.triangle());
+        assert_eq!(route, [0, 0, 1, 2, 2]);
+        assert_le!((perimeter - 2400.).abs(), 1.);
         let (_, route) = routes.out_and_return();
         assert!(
             [[0, 1, 1], [0, 2, 2], [1, 2, 2]].contains(&route),
@@ -162,10 +193,11 @@ fn turnpoint_at_the_finish() {
 }
 
 #[test]
-fn no_distance_at_one_place() {
+fn no_triangle_at_one_place() {
     let fixes = [offset(0., 0., 0); 5];
     for solve in MODES {
         let routes = solve(&fixes);
+        assert_none!(routes.triangle());
         assert_eq!(routes.out_and_return(), (0., [0; 3]));
     }
 }
@@ -185,6 +217,7 @@ fn closing_distance_and_altitude_loss() {
         ];
         for solve in MODES {
             let routes = solve(&fixes);
+            assert_eq!(routes.triangle().is_some(), is_valid, "{gap} {altitude}");
             let (distance, _) = routes.out_and_return();
             assert_eq!(distance > 19_000., is_valid, "{gap} {altitude}");
         }
@@ -200,8 +233,8 @@ fn extreme_altitudes() {
         offset(400., 693., i32::MAX),
     ];
     for solve in MODES {
-        let (_, route) = solve(&fixes).out_and_return();
-        assert_eq!(route, [0, 2, 2]);
+        let (_, route) = assert_some!(solve(&fixes).triangle());
+        assert_eq!(route, [0, 0, 1, 2, 2]);
     }
 }
 
@@ -239,7 +272,7 @@ fn equal_outbound_legs() {
     ];
     for solve in MODES {
         let routes = solve(&fixes);
-        let outbound = assert_valid(&routes, &fixes, "equal outbound legs");
+        let [_, outbound] = assert_valid(&routes, &fixes, "equal outbound legs");
         assert_le!((outbound - 10_000.).abs(), 0.001);
         let (_, route) = routes.out_and_return();
         assert!([[0, 1, 2], [0, 3, 4]].contains(&route), "{route:?}");
@@ -298,9 +331,11 @@ fn long_periods_in_one_place() {
             assert_nearest_finish(routes, &fixes, name);
             assert_valid(routes, &fixes, name)
         });
-        assert_eq!(live, scratch, "{name}");
+        assert_same_distances(live, scratch, name);
 
-        // The longest leg is a diameter.
-        assert_ge!(live, 0.99 * 2. * radius, "{name}");
+        // The best routes are an equilateral triangle and a diameter.
+        let [perimeter, outbound] = live;
+        assert_ge!(perimeter, 0.99 * 27_f64.sqrt() * radius, "{name}");
+        assert_ge!(outbound, 0.99 * 2. * radius, "{name}");
     }
 }

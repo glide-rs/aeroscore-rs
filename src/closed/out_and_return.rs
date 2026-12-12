@@ -61,7 +61,7 @@ impl ClosedRoutes {
         // The finish is `None` if this start and this turnpoint are not in one
         // window. Other fixes of the nodes can still be in one.
         let finish = match self.stage {
-            Stage::SearchNewWindow { window } => {
+            Stage::SearchNewWindow { window, .. } => {
                 let finish = self.tree.leaf(window.finish);
                 if turnpoint < window.start || !self.tree.can_close(starts, finish) {
                     return;
@@ -93,7 +93,10 @@ impl ClosedRoutes {
             }
         };
 
-        if longest < MAX_LOCAL_LEG && self.tree.max_distance_by_radius(nodes) <= longest {
+        if self.use_radius
+            && longest < MAX_LOCAL_LEG
+            && self.tree.max_distance_by_radius(nodes) <= longest
+        {
             return;
         }
 
