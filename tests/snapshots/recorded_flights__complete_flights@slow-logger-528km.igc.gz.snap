@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/slow-logger-528km.igc.gz
+---
+5 turnpoints: 528.45 km
+  fix    28  -27.96245    26.67950   1470 m
+  fix    50  -28.00857    26.61277   1855 m
+  fix   181  -27.96217    26.67840   2302 m
+  fix   617  -28.59893    25.80807   2639 m
+  fix   714  -28.93145    25.75628   2538 m
+  fix  1367  -27.34202    25.06792   2039 m
+  fix  1868  -28.03445    26.66493   2202 m
+3 turnpoints: 512.54 km
+  fix    50  -28.00857    26.61277   1855 m
+  fix   184  -27.96065    26.67698   2318 m
+  fix   714  -28.93145    25.75628   2538 m
+  fix  1367  -27.34202    25.06792   2039 m
+  fix  1868  -28.03445    26.66493   2202 m

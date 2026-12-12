@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/triangle-776km.igc.gz
+---
+5 turnpoints: 776.40 km
+  fix   105   50.81955     6.17773    100 m
+  fix  3002   50.59707     6.84678    631 m
+  fix  9812   49.47242     8.08433   1735 m
+  fix 12322   49.23872     8.88670    849 m
+  fix 19546   50.61382    10.47535   1374 m
+  fix 28704   50.59005     6.52818   1299 m
+  fix 29604   50.81717     6.17140    185 m
+3 turnpoints: 767.79 km
+  fix   105   50.81955     6.17773    100 m
+  fix 12320   49.23857     8.88563    854 m
+  fix 19546   50.61382    10.47535   1374 m
+  fix 28704   50.59005     6.52818   1299 m
+  fix 29604   50.81717     6.17140    185 m

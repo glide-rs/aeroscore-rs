@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/wave-210km.igc.gz
+---
+5 turnpoints: 209.57 km
+  fix     0   44.45712     6.04038    565 m
+  fix  1048   44.31730     6.00230   2518 m
+  fix  2938   44.31227     6.15858   4388 m
+  fix  6581   44.56525     5.74930   4487 m
+  fix  8035   44.36525     6.34778   4060 m
+  fix 13897   44.41323     5.67945   2583 m
+  fix 14622   44.43320     6.08225   1139 m
+3 turnpoints: 173.03 km
+  fix   770   44.31500     6.01305   2145 m
+  fix  6581   44.56525     5.74930   4487 m
+  fix  8035   44.36525     6.34778   4060 m
+  fix 13897   44.41323     5.67945   2583 m
+  fix 14619   44.43170     6.08190   1147 m

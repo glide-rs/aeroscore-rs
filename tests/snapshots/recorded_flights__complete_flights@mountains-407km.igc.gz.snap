@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/mountains-407km.igc.gz
+---
+5 turnpoints: 406.96 km
+  fix   218   43.86403     6.15207    827 m
+  fix  7581   44.60602     6.41235   2333 m
+  fix 10717   44.29228     5.73232   1516 m
+  fix 15623   44.57900     5.83888   4360 m
+  fix 17693   44.78022     5.42107   3373 m
+  fix 22647   43.59250     6.20660   2461 m
+  fix 23672   43.93432     6.13142   1398 m
+3 turnpoints: 355.18 km
+  fix   218   43.86403     6.15207    827 m
+  fix  7581   44.60602     6.41235   2333 m
+  fix 10716   44.29217     5.73262   1515 m
+  fix 17694   44.78027     5.42118   3375 m
+  fix 22646   43.59265     6.20705   2463 m

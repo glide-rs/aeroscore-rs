@@ -1,0 +1,19 @@
+---
+source: tests/recorded_flights.rs
+expression: describe(&routes)
+input_file: tests/flights/thermals-1023km.igc.gz
+---
+5 turnpoints: 1022.93 km
+  fix     6   50.81917     6.17835    113 m
+  fix 16472   51.07028    12.10348   1804 m
+  fix 28237   50.86290     6.31823   1658 m
+  fix 30320   51.10932     6.95492   1147 m
+  fix 33735   50.75553     6.02790   1831 m
+  fix 35370   50.94897     6.52308   1201 m
+  fix 35944   50.81050     6.17092    256 m
+3 turnpoints: 952.77 km
+  fix     6   50.81917     6.17835    113 m
+  fix 16472   51.07028    12.10348   1804 m
+  fix 28237   50.86290     6.31823   1658 m
+  fix 30320   51.10932     6.95492   1147 m
+  fix 33735   50.75553     6.02790   1831 m
