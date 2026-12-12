@@ -17,8 +17,10 @@ impl Fix {
     /// meters.
     ///
     /// North and east are positive. The altitude has no effect on distances.
-    /// Only the 1000 m rule uses it. All fixes of a flight must use the same
+    /// Only the [1000 m rule] uses it. All fixes of a flight must use the same
     /// altitude source, for example the pressure altitude.
+    ///
+    /// [1000 m rule]: crate::ContestOptimizer#rules
     ///
     /// # Errors
     ///

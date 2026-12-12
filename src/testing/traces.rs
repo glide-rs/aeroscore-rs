@@ -121,18 +121,29 @@ fn wander_with_stops(rng: &mut Rng, n: usize) -> Vec<Offset> {
     offsets
 }
 
+/// Wanders and changes between altitudes at the limit of the 1000 m rule.
+fn wander_at_limits(rng: &mut Rng, n: usize) -> Vec<Offset> {
+    const ALTITUDES: [f64; 7] = [2000., 1999., 2001., 1000., 999., 1001., 0.];
+    let mut offsets = wander(rng, n);
+    for (_, _, altitude) in &mut offsets {
+        *altitude = ALTITUDES[rng.index(ALTITUDES.len())];
+    }
+    offsets
+}
+
 /// Returns one flight of `n` fixes for each flight style.
 ///
 /// Some flights are at the equator, near a pole, or cross the antimeridian.
 pub fn scenarios(seed: u64, n: usize) -> Vec<(String, Vec<Fix>)> {
     type Style = fn(&mut Rng, usize) -> Vec<Offset>;
-    const STYLES: [(&str, Style); 6] = [
+    const STYLES: [(&str, Style); 7] = [
         ("wander", wander),
         ("descend", descend),
         ("circle", circle),
         ("glide", glide),
         ("out and return", out_and_return),
         ("wander with stops", wander_with_stops),
+        ("wander at limits", wander_at_limits),
     ];
     const STARTS: [(f64, f64); 5] = [
         (50., 8.),

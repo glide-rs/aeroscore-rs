@@ -33,7 +33,8 @@ impl Ellipsoid {
 
 /// A position relative to the center of the earth in meters.
 ///
-/// The position of a fix is on the surface of the ellipsoid.
+/// The position of a fix is on the surface of the ellipsoid. Interpolated
+/// positions are below the surface.
 #[derive(Clone, Copy, Debug)]
 pub struct Position([f64; 3]);
 
@@ -60,6 +61,12 @@ impl Position {
     pub fn chord(self, other: Self) -> f64 {
         let [x, y, z] = [0, 1, 2].map(|i| self.0[i] - other.0[i]);
         (x * x + y * y + z * z).sqrt()
+    }
+
+    /// Returns the position at the fraction `t` of the chord to `other`.
+    #[inline]
+    pub fn interpolate(self, other: Self, t: f64) -> Self {
+        Self([0, 1, 2].map(|i| self.0[i] + (other.0[i] - self.0[i]) * t))
     }
 
     /// Returns [`max_distance()`] for the chord between two positions.
