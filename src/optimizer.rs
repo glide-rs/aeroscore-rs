@@ -26,14 +26,16 @@ use crate::free::{FreeDistance, Turnpoints};
 ///
 /// # Accuracy, time, and memory
 ///
-/// The distances are within 1 m of the greatest possible distances. A contest
-/// server can give a different result, for example if it uses another altitude
-/// source or selects the route in a flat projection.
+/// The distances of a [final](Solution::Final) result are within 1 m of the
+/// greatest possible distances. A contest server can give a different result,
+/// for example if it uses another altitude source or selects the route in a
+/// flat projection.
 ///
 /// The calculation time depends on the flight and has no fixed limit. A
 /// recorded flight of 10 hours with one fix for each second usually needs 1 to
 /// 2 seconds on a desktop computer. A generated flight can need minutes if it
-/// has a very large number of routes with almost the same distance.
+/// has a very large number of routes with almost the same distance. Use
+/// [`solve_while()`](Self::solve_while) to limit the time.
 ///
 /// The memory is proportional to the number of fixes. A flight with 54,000
 /// fixes needs less than 100 MB.
@@ -70,10 +72,11 @@ impl ContestOptimizer {
 
     /// Adds the next fix of the flight.
     ///
-    /// The calculation of the routes occurs in [`solve()`](Self::solve), not in
-    /// this function. At most one call for each flight needs some milliseconds:
-    /// the first one with a fix more than 2,000 km from the first fix of the
-    /// flight. The optimizer then updates stored values.
+    /// The calculation of the routes occurs in [`solve()`](Self::solve) and
+    /// [`solve_while()`](Self::solve_while), not in this function. At most one
+    /// call for each flight needs some milliseconds: the first one with a fix
+    /// more than 2,000 km from the first fix of the flight. The optimizer then
+    /// updates stored values.
     pub fn push(&mut self, fix: Fix) {
         self.free.push(fix);
     }
@@ -86,6 +89,51 @@ impl ContestOptimizer {
             self.free.step();
         }
         self.routes()
+    }
+
+    /// Returns the best known routes when the calculation is complete or when
+    /// `keep_going` returns `false`.
+    ///
+    /// The optimizer calls `keep_going` before each step of the calculation.
+    /// Most steps need less than a microsecond, so `keep_going` should be fast.
+    /// A step on a long flight can need some milliseconds.
+    ///
+    /// If `keep_going` returns `false` at once, the result contains the routes
+    /// that are already known. If the calculation is already complete, the
+    /// optimizer does not call `keep_going` and returns [`Solution::Final`].
+    ///
+    /// The next call of this function or of [`solve()`](Self::solve) continues
+    /// the calculation, also after further calls of [`push()`](Self::push).
+    ///
+    /// # Examples
+    ///
+    /// Limit the calculation time of one call to approximately 20 ms:
+    ///
+    /// ```
+    /// use aeroscore::{ContestOptimizer, Fix, Solution};
+    /// use std::time::{Duration, Instant};
+    ///
+    /// # fn main() -> Result<(), aeroscore::InvalidCoordinates> {
+    /// let mut optimizer = ContestOptimizer::new();
+    /// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
+    /// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
+    ///
+    /// let deadline = Instant::now() + Duration::from_millis(20);
+    /// match optimizer.solve_while(|| Instant::now() < deadline) {
+    ///     Solution::Final(routes) => println!("{routes:?}"),
+    ///     Solution::Interim(routes) => println!("{routes:?} or longer"),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn solve_while(&mut self, mut keep_going: impl FnMut() -> bool) -> Solution {
+        while !self.free.is_final() {
+            if !keep_going() {
+                return Solution::Interim(self.routes());
+            }
+            self.free.step();
+        }
+        Solution::Final(self.routes())
     }
 
     fn routes(&self) -> Routes {
@@ -116,6 +164,17 @@ impl Default for ContestOptimizer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The result of [`ContestOptimizer::solve_while()`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Solution {
+    /// The best routes for all fixes so far.
+    Final(Routes),
+    /// The best known routes.
+    ///
+    /// They obey all rules, but longer routes can exist.
+    Interim(Routes),
 }
 
 /// The best free distance routes of a flight.
@@ -171,8 +230,9 @@ pub struct RoutePoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::fix;
-    use claims::{assert_le, assert_none, assert_some};
+    use crate::testing::oracle::Oracle;
+    use crate::testing::{Rng, fix, traces};
+    use claims::{assert_ge, assert_le, assert_matches, assert_none, assert_some};
 
     fn indices(route: &Route) -> Vec<usize> {
         route.points().iter().map(|point| point.index).collect()
@@ -217,6 +277,106 @@ mod tests {
                 for point in route.points() {
                     assert_eq!(point.fix, fixes[point.index]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn solve_while_continues_an_interrupted_calculation() {
+        let mut optimizer = ContestOptimizer::new();
+        assert_matches!(optimizer.solve_while(|| false), Solution::Final(_));
+        optimizer.push(fix(50., 6., 1000));
+        optimizer.push(fix(51., 6., 1000));
+
+        let Solution::Interim(routes) = optimizer.solve_while(|| false) else {
+            panic!("the calculation did not start");
+        };
+        assert_eq!(assert_some!(routes.free_5_turnpoints).distance(), 0.);
+
+        let mut calls = 0;
+        let solution = loop {
+            let mut steps = 0..1;
+            let solution = optimizer.solve_while(|| steps.next().is_some());
+            calls += 1;
+            if matches!(solution, Solution::Final(_)) {
+                break solution;
+            }
+        };
+        assert_ge!(calls, 2);
+        assert_eq!(solution, Solution::Final(optimizer.solve()));
+        assert_matches!(optimizer.solve_while(|| false), Solution::Final(_));
+    }
+
+    #[track_caller]
+    fn distances(routes: &Routes) -> [f64; 2] {
+        [&routes.free_5_turnpoints, &routes.free_3_turnpoints].map(|route| {
+            let route = assert_some!(route.as_ref());
+            let [start, finish] = [0, route.points().len() - 1].map(|i| route.points()[i]);
+            assert_le!(start.fix.altitude(), finish.fix.altitude() + 999);
+            assert!(indices(route).is_sorted_by(|a, b| a < b));
+            route.distance()
+        })
+    }
+
+    /// Interrupts the calculation after a random number of steps, adds fixes,
+    /// and compares each result with the brute-force solver.
+    fn check_interim_routes(rng: &mut Rng, name: &str, fixes: &[Fix]) {
+        let oracle = Oracle::new(fixes);
+        let mut optimizer = ContestOptimizer::new();
+        let mut previous = [0.; 2];
+        let mut n = 0;
+        loop {
+            while n < fixes.len() && rng.unit() < 0.5 {
+                optimizer.push(fixes[n]);
+                n += 1;
+            }
+            if n == 0 {
+                continue;
+            }
+
+            let mut steps = 0..rng.index(60);
+            let solution = optimizer.solve_while(|| steps.next().is_some());
+            let (Solution::Final(routes) | Solution::Interim(routes)) = &solution;
+            let current = distances(routes);
+            let longest = [6, 4].map(|legs| oracle.longest_length(n, legs));
+            let [five, three] = current;
+            assert_ge!(five, three, "{name}: {n} fixes");
+            for i in 0..2 {
+                assert_ge!(current[i], previous[i], "{name}: {n} fixes");
+                assert_le!(current[i], longest[i] + 1e-6, "{name}: {n} fixes");
+                if matches!(solution, Solution::Final(_)) {
+                    assert_ge!(current[i], longest[i] - 0.005, "{name}: {n} fixes");
+                }
+            }
+            previous = current;
+            if n == fixes.len() && matches!(solution, Solution::Final(_)) {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn interim_routes() {
+        for seed in 0..30 {
+            let mut rng = Rng::new(seed);
+            for (name, fixes) in traces::scenarios(seed, 60) {
+                check_interim_routes(&mut rng, &name, &fixes);
+            }
+        }
+    }
+
+    /// The first fix more than 2,000 km away can arrive while a calculation is
+    /// not complete.
+    ///
+    /// It changes stored values of the older fixes.
+    #[test]
+    fn interim_routes_with_jumps_over_the_whole_globe() {
+        for seed in 0..30 {
+            let mut rng = Rng::new(seed);
+            for (name, fixes) in traces::scenarios(seed, 60) {
+                let interval = 2 + rng.index(60);
+                let fixes = traces::with_jumps(&mut rng, &fixes, interval);
+                check_interim_routes(&mut rng, &name, &fixes);
             }
         }
     }

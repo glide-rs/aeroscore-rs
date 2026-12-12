@@ -12,4 +12,4 @@ mod rules;
 mod testing;
 
 pub use fix::{Fix, InvalidCoordinates};
-pub use optimizer::{ContestOptimizer, Route, RoutePoint, Routes};
+pub use optimizer::{ContestOptimizer, Route, RoutePoint, Routes, Solution};
