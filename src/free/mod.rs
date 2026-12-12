@@ -455,15 +455,11 @@ impl FreeDistance {
     /// Stores a route if it is longer than the longest known one.
     fn improve(&mut self, turnpoints: Turnpoints, path: Path) {
         let [five, three] = &mut self.longest;
-        if turnpoints == Turnpoints::Three {
-            if path.length > three.length {
-                *three = path;
-            }
-            if path.length > five.length {
-                *five = path.pad(turnpoints.legs());
-            }
-        } else if path.length > five.length {
-            *five = path;
+        if turnpoints == Turnpoints::Three && path.length > three.length {
+            *three = path;
+        }
+        if path.length > five.length {
+            *five = path.pad(turnpoints.legs());
         }
     }
 
