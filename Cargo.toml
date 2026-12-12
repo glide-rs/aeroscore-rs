@@ -10,9 +10,6 @@ homepage = "https://github.com/Turbo87/aeroscore-rs.git"
 documentation = "https://docs.rs/aeroscore/"
 readme = "README.md"
 
-[badges]
-travis-ci = { repository = "Turbo87/aeroscore-rs", branch = "master" }
-
 [features]
 default = ["rayon"]
 
