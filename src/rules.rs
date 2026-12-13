@@ -4,6 +4,10 @@
 /// a [closed route](crate::closed).
 pub const MAX_CLOSING_DISTANCE: f64 = 1000.;
 
+/// The longest permitted time in seconds between the start and the finish of a
+/// [speed route](crate::speed).
+pub const MAX_SPEED_DURATION: i32 = 7200;
+
 /// Returns the highest start altitude in meters that the 1000 m rule permits
 /// for a finish altitude in meters.
 ///

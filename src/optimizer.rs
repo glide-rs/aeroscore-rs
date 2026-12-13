@@ -1,17 +1,19 @@
 use crate::Fix;
 use crate::closed::ClosedRoutes;
 use crate::free::{FreeDistance, Turnpoints};
+use crate::speed::{self, SpeedRoutes};
 use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
 ///
 /// These are the best free distance routes, the largest FAI triangle, the best
-/// out-and-return, the straight line, and the OLC Distance.
+/// out-and-return, the straight line, the OLC Distance, and the best speed
+/// routes.
 ///
 /// Add each new fix with [`push()`](Self::push), in time order. The optimizer
 /// keeps its results between calls. A calculation after each fix usually needs
-/// about the same total time as one calculation for the complete flight. On a
-/// difficult flight, it can need several times as much.
+/// about two times as much total time as one calculation for the complete
+/// flight. On a difficult flight, it can need 15 times as much.
 ///
 /// One optimizer covers one section of a flight without engine use. The caller
 /// finds these sections and removes bad GPS fixes. The optimizer uses all fixes
@@ -22,7 +24,8 @@ use thiserror::Error;
 /// - A route has a start, turnpoints, and a finish. They are recorded fixes in
 ///   time order.
 /// - **1000 m rule:** The altitude of the start must be lower than the altitude
-///   of the finish plus 1000 m. It does not apply to the [lines](#lines).
+///   of the finish plus 1000 m. It does not apply to the [lines](#lines). The
+///   [speed routes](#speed-routes) have a stricter rule.
 /// - Distances are geodesics on the WGS84 ellipsoid. A geodesic is the shortest
 ///   line on its surface.
 ///
@@ -62,12 +65,22 @@ use thiserror::Error;
 /// - **Straight line:** The longest line between any two fixes.
 /// - **OLC Distance:** The longest line from the first fix of the flight.
 ///
+/// ## Speed routes
+///
+/// The distance is the sum of the distances between consecutive points, and the
+/// number of turnpoints is limited. There are two more rules:
+///
+/// - The time from the start to the finish is at most two hours.
+/// - The altitude of the finish is not lower than the altitude of the start.
+///
+/// Each best route can be in another part of the flight.
+///
 /// # Accuracy, time, and memory
 ///
-/// The free distances and the perimeter of the triangle in a
-/// [final](Solution::Final) result are within 1 m of the greatest possible
-/// values. The same applies to the two lines, and to the leg from the start to
-/// the turnpoint of the out-and-return.
+/// The free distances, the distances of the speed routes, and the perimeter of
+/// the triangle in a [final](Solution::Final) result are within 1 m of the
+/// greatest possible values. The same applies to the two lines, and to the leg
+/// from the start to the turnpoint of the out-and-return.
 ///
 /// A contest server can give a different result, for example if it uses another
 /// altitude source or selects the route in a flat projection. WeGlide can give
@@ -75,10 +88,10 @@ use thiserror::Error;
 /// selects a finish with a longer leg back.
 ///
 /// The calculation time depends on the flight and has no fixed limit. A
-/// recorded flight of 10 hours with one fix for each second usually needs 1 to
-/// 2 seconds on a desktop computer. A generated flight can need minutes if it
-/// has a very large number of routes with almost the same distance. Use
-/// [`solve_while()`](Self::solve_while) to limit the time.
+/// recorded flight of 10 hours with one fix for each second needs 0.4 to
+/// 3 seconds on a desktop computer. A generated flight can need minutes or even
+/// an hour if it has a very large number of routes with almost the same
+/// distance. Use [`solve_while()`](Self::solve_while) to limit the time.
 ///
 /// The memory is proportional to the number of fixes. A flight with 54,000
 /// fixes needs less than 100 MB.
@@ -104,14 +117,30 @@ use thiserror::Error;
 pub struct ContestOptimizer {
     closed: ClosedRoutes,
     free: FreeDistance,
+    speed: Option<SpeedRoutes>,
+    /// `true` if the last step was a part of the search for the speed routes.
+    was_speed_step: bool,
 }
 
 impl ContestOptimizer {
     /// Creates an optimizer for a flight without fixes.
     pub fn new() -> Self {
         Self {
+            speed: Some(SpeedRoutes::new()),
+            ..Self::without_speed()
+        }
+    }
+
+    /// Creates an optimizer that does not look for the speed routes.
+    ///
+    /// It needs less time and memory. [`Routes::speed_2_turnpoints`] and
+    /// [`Routes::speed_3_turnpoints`] are always `None`.
+    pub fn without_speed() -> Self {
+        Self {
             closed: ClosedRoutes::new(),
             free: FreeDistance::new(),
+            speed: None,
+            was_speed_step: false,
         }
     }
 
@@ -139,6 +168,9 @@ impl ContestOptimizer {
         }
         self.closed.push(fix);
         self.free.push(fix);
+        if let Some(speed) = &mut self.speed {
+            speed.push(fix);
+        }
         Ok(())
     }
 
@@ -198,29 +230,43 @@ impl ContestOptimizer {
     }
 
     fn is_final(&self) -> bool {
-        self.closed.is_final() && self.free.is_final()
+        let is_speed_final = self.speed.as_ref().is_none_or(SpeedRoutes::is_final);
+        self.closed.is_final() && self.free.is_final() && is_speed_final
     }
 
     /// Does one small part of the calculation.
     ///
-    /// The closed routes usually need much less time than the free distance, so
-    /// they come first.
+    /// The closed routes usually need much less time than the others, so they
+    /// come first. The other two searches take turns, because each one can need
+    /// minutes on some flights.
     fn step(&mut self) {
-        if self.closed.is_final() {
-            self.free.step();
-        } else {
+        if !self.closed.is_final() {
             self.closed.step();
+            return;
+        }
+        let is_speed_turn = !self.was_speed_step || self.free.is_final();
+        self.was_speed_step = false;
+        match &mut self.speed {
+            Some(speed) if is_speed_turn && !speed.is_final() => {
+                speed.step();
+                self.was_speed_step = true;
+            }
+            _ => self.free.step(),
         }
     }
 
     fn routes(&self) -> Routes {
+        let free = |turnpoints| self.route(self.free.longest(turnpoints));
+        let speed = |turnpoints| self.route(self.speed.as_ref()?.longest(turnpoints));
         Routes {
-            free_5_turnpoints: self.route(Turnpoints::Five),
-            free_3_turnpoints: self.route(Turnpoints::Three),
+            free_5_turnpoints: free(Turnpoints::Five),
+            free_3_turnpoints: free(Turnpoints::Three),
             triangle: self.triangle(),
             out_and_return: self.out_and_return(),
             straight_line: self.free.straight_line().map(|line| self.line(line)),
             olc_distance: self.olc_distance(),
+            speed_2_turnpoints: speed(speed::Turnpoints::Two),
+            speed_3_turnpoints: speed(speed::Turnpoints::Three),
         }
     }
 
@@ -268,11 +314,10 @@ impl ContestOptimizer {
         RoutePoint { index, fix }
     }
 
-    fn route(&self, turnpoints: Turnpoints) -> Option<Route> {
+    fn route(&self, (distance, indices): (f64, impl Iterator<Item = usize>)) -> Option<Route> {
         if self.free.fixes().is_empty() {
             return None;
         }
-        let (distance, indices) = self.free.longest(turnpoints);
         let mut points: Vec<_> = indices.map(|index| self.point(index)).collect();
         points.dedup_by_key(|point| point.index);
         Some(Route { distance, points })
@@ -366,10 +411,22 @@ pub struct Routes {
     ///
     /// `None` only if the flight has no fixes.
     pub olc_distance: Option<Line>,
+    /// The best speed route with at most 2 turnpoints between the start and the
+    /// finish, as in WeGlide Speed and in the DMSt speed score.
+    ///
+    /// `None` only if the flight has no fixes, or if the optimizer is
+    /// [without speed routes](ContestOptimizer::without_speed()).
+    pub speed_2_turnpoints: Option<Route>,
+    /// The best speed route with at most 3 turnpoints between the start and the
+    /// finish, as in Speed-OLC.
+    ///
+    /// `None` only if the flight has no fixes, or if the optimizer is
+    /// [without speed routes](ContestOptimizer::without_speed()).
+    pub speed_3_turnpoints: Option<Route>,
 }
 
-/// A free distance route that obeys the [rules](ContestOptimizer#rules) of
-/// [`ContestOptimizer`].
+/// A free distance route or a [speed route](ContestOptimizer#speed-routes) that
+/// obeys the [rules](ContestOptimizer#rules) of [`ContestOptimizer`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
     distance: f64,
@@ -511,7 +568,7 @@ pub struct RoutePoint {
 mod tests {
     use super::*;
     use crate::testing::oracle::Oracle;
-    use crate::testing::{Rng, fix, traces};
+    use crate::testing::{Rng, fix, near_ties, traces};
     use claims::{
         assert_err, assert_ge, assert_le, assert_matches, assert_none, assert_ok, assert_some,
     };
@@ -534,6 +591,8 @@ mod tests {
         assert_none!(routes.out_and_return);
         assert_none!(routes.straight_line);
         assert_none!(routes.olc_distance);
+        assert_none!(routes.speed_2_turnpoints);
+        assert_none!(routes.speed_3_turnpoints);
     }
 
     #[test]
@@ -541,7 +600,12 @@ mod tests {
         let mut optimizer = ContestOptimizer::new();
         optimizer.push(fix(50., 6., 200)).unwrap();
         let routes = optimizer.solve();
-        for route in [routes.free_5_turnpoints, routes.free_3_turnpoints] {
+        for route in [
+            routes.free_5_turnpoints,
+            routes.free_3_turnpoints,
+            routes.speed_2_turnpoints,
+            routes.speed_3_turnpoints,
+        ] {
             let route = assert_some!(route);
             assert_eq!(route.distance(), 0.);
             assert_eq!(indices(&route), [0]);
@@ -646,6 +710,77 @@ mod tests {
         assert_eq!(points.map(|point| point.index), [0, 1, 3]);
         assert_eq!(points.map(|point| point.fix), [0, 1, 3].map(|i| fixes[i]));
         assert_le!((route.distance() - 111_233.878).abs(), 0.001);
+    }
+
+    #[test]
+    fn speed_routes() {
+        // The first fix is one second too early for a route to the last one.
+        let fixes = [
+            (0, 4., 500),
+            (1800, 1., 2000),
+            (3600, 0., 499),
+            (5400, 1., 501),
+            (7200, 0., 501),
+            (7201, 5., 2000),
+        ]
+        .map(|(time, longitude, altitude)| Fix::new(time, 0., longitude, altitude).unwrap());
+        let mut optimizer = ContestOptimizer::new();
+        for fix in fixes {
+            optimizer.push(fix).unwrap();
+        }
+        let routes = optimizer.solve();
+
+        let two = assert_some!(routes.speed_2_turnpoints);
+        assert_eq!(indices(&two), [2, 3, 4, 5]);
+        assert_le!((two.distance() - 779_236.4).abs(), 1.);
+        let three = assert_some!(routes.speed_3_turnpoints);
+        assert_eq!(indices(&three), [1, 2, 3, 4, 5]);
+        assert_le!((three.distance() - 890_555.9).abs(), 1.);
+        for point in three.points() {
+            assert_eq!(point.fix, fixes[point.index]);
+        }
+    }
+
+    #[test]
+    fn without_speed_routes() {
+        let [mut with_speed, mut without_speed] =
+            [ContestOptimizer::new(), ContestOptimizer::without_speed()];
+        for (_, fixes) in traces::scenarios(0, 60) {
+            for optimizer in [&mut with_speed, &mut without_speed] {
+                for &fix in &fixes {
+                    optimizer.push(fix).unwrap();
+                }
+            }
+            let Solution::Final(routes) = without_speed.solve_while(|| true) else {
+                panic!("the calculation is not complete");
+            };
+            let expected = Routes {
+                speed_2_turnpoints: None,
+                speed_3_turnpoints: None,
+                ..with_speed.solve()
+            };
+            assert_eq!(routes, expected);
+        }
+    }
+
+    /// The free distance is slow on this flight. It must not delay the speed
+    /// routes, and they must not delay the free distance.
+    #[test]
+    fn searches_take_turns() {
+        let mut optimizer = ContestOptimizer::new();
+        for fix in near_ties::zigzag(2_000, 1_500) {
+            optimizer.push(fix).unwrap();
+        }
+        let is_final = |optimizer: &ContestOptimizer| {
+            let speed = optimizer.speed.as_ref().map(SpeedRoutes::is_final);
+            [Some(optimizer.free.is_final()), speed]
+        };
+        while is_final(&optimizer)[1] == Some(false) {
+            optimizer.step();
+        }
+        assert_eq!(is_final(&optimizer), [Some(false), Some(true)]);
+        let route = assert_some!(optimizer.routes().free_5_turnpoints);
+        assert_ge!(route.distance(), 1000.);
     }
 
     #[test]

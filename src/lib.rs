@@ -1,9 +1,9 @@
 //! Algorithms for glider pilots.
 //!
 //! [`ContestOptimizer`] finds the best free distance routes, the largest FAI
-//! triangle, the best out-and-return, and the longest straight lines of a flight
-//! for online contests. [`Routes`] combines them into the scores of these
-//! contests.
+//! triangle, the best out-and-return, the longest straight lines, and the best
+//! speed routes of a flight for online contests. [`Routes`] combines them into
+//! the scores of these contests.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -17,6 +17,7 @@ mod path;
 mod rules;
 mod scores;
 mod span;
+mod speed;
 #[cfg(test)]
 mod testing;
 

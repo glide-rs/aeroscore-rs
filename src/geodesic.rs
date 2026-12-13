@@ -196,7 +196,6 @@ const MAX_EXCESS_LENGTH: f64 = 1_000_000.;
 ///
 /// Divided by s³, this increases with s. At s = 1,000 km, it is less than
 /// `1 / 510 R²`, with the M of 6,399,594 m at the poles.
-#[cfg_attr(not(test), expect(dead_code, reason = "no search uses the bound yet"))]
 pub fn max_excess(length: f64) -> f64 {
     const SCALE: f64 = 1. / (510. * MIN_CURVATURE_RADIUS * MIN_CURVATURE_RADIUS);
 

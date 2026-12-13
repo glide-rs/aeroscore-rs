@@ -21,7 +21,7 @@ impl Path {
     /// Returns a path that stays at one fix.
     ///
     /// It can have any number of legs.
-    pub fn at(fix: usize) -> Self {
+    pub const fn at(fix: usize) -> Self {
         Self {
             length: 0.,
             fixes: [fix as u32; MAX_LEGS + 1],
