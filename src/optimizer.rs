@@ -1,6 +1,7 @@
 use crate::Fix;
 use crate::closed::ClosedRoutes;
 use crate::free::{FreeDistance, Turnpoints};
+use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
 ///
@@ -89,9 +90,9 @@ use crate::free::{FreeDistance, Turnpoints};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut optimizer = ContestOptimizer::new();
-/// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-/// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
-/// optimizer.push(Fix::new(50.41, 6.53, 980)?);
+/// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+/// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
+/// optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?)?;
 ///
 /// let routes = optimizer.solve();
 /// let route = routes.free_5_turnpoints.ok_or("the flight has no fixes")?;
@@ -121,9 +122,24 @@ impl ContestOptimizer {
     /// call for each flight needs some milliseconds: the first one with a fix
     /// more than 2,000 km from the first fix of the flight. The optimizer then
     /// updates stored values.
-    pub fn push(&mut self, fix: Fix) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FixOutOfOrder`] if the fix is older than the previous one. The
+    /// optimizer then does not use the fix and does not count it in
+    /// [`RoutePoint::index`]. Two fixes can have the same time.
+    pub fn push(&mut self, fix: Fix) -> Result<(), FixOutOfOrder> {
+        if let Some(previous) = self.free.fixes().last()
+            && fix.time() < previous.time()
+        {
+            return Err(FixOutOfOrder {
+                time: fix.time(),
+                previous: previous.time(),
+            });
+        }
         self.closed.push(fix);
         self.free.push(fix);
+        Ok(())
     }
 
     /// Returns the best routes for all fixes so far.
@@ -158,10 +174,10 @@ impl ContestOptimizer {
     /// use aeroscore::{ContestOptimizer, Fix, Solution};
     /// use std::time::{Duration, Instant};
     ///
-    /// # fn main() -> Result<(), aeroscore::InvalidCoordinates> {
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut optimizer = ContestOptimizer::new();
-    /// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-    /// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
     ///
     /// let deadline = Instant::now() + Duration::from_millis(20);
     /// match optimizer.solve_while(|| Instant::now() < deadline) {
@@ -269,6 +285,15 @@ impl Default for ContestOptimizer {
     }
 }
 
+/// The error of [`ContestOptimizer::push()`] for a fix that is older than the
+/// previous one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("fix out of order: {time} s is before {previous} s")]
+pub struct FixOutOfOrder {
+    time: i32,
+    previous: i32,
+}
+
 /// The result of [`ContestOptimizer::solve_while()`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Solution {
@@ -300,9 +325,9 @@ pub enum Solution {
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut optimizer = ContestOptimizer::new();
-/// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-/// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
-/// optimizer.push(Fix::new(50.82, 6.18, 980)?);
+/// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+/// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
+/// optimizer.push(Fix::new(3600, 50.82, 6.18, 980)?)?;
 ///
 /// let score = optimizer.solve().weglide().ok_or("the flight has no fixes")?;
 /// assert_eq!(score.points().round(), 127.);
@@ -473,7 +498,7 @@ impl Line {
 /// A start, turnpoint, or finish of a route.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoutePoint {
-    /// The index of the fix in the order of the calls of
+    /// The index of the fix in the order of the successful calls of
     /// [`ContestOptimizer::push()`].
     ///
     /// The first fix has the index 0.
@@ -487,7 +512,9 @@ mod tests {
     use super::*;
     use crate::testing::oracle::Oracle;
     use crate::testing::{Rng, fix, traces};
-    use claims::{assert_ge, assert_le, assert_matches, assert_none, assert_some};
+    use claims::{
+        assert_err, assert_ge, assert_le, assert_matches, assert_none, assert_ok, assert_some,
+    };
 
     fn indices(route: &Route) -> Vec<usize> {
         route.points().iter().map(|point| point.index).collect()
@@ -512,7 +539,7 @@ mod tests {
     #[test]
     fn one_fix() {
         let mut optimizer = ContestOptimizer::new();
-        optimizer.push(fix(50., 6., 200));
+        optimizer.push(fix(50., 6., 200)).unwrap();
         let routes = optimizer.solve();
         for route in [routes.free_5_turnpoints, routes.free_3_turnpoints] {
             let route = assert_some!(route);
@@ -531,10 +558,28 @@ mod tests {
     }
 
     #[test]
+    fn fix_out_of_order() {
+        let fix_at = |time| Fix::new(time, 50., 6., 200).unwrap();
+        let mut optimizer = ContestOptimizer::new();
+        assert_ok!(optimizer.push(fix_at(-10)));
+        assert_ok!(optimizer.push(fix_at(60)));
+        assert_ok!(optimizer.push(fix_at(60)));
+
+        let message = assert_err!(optimizer.push(fix_at(59))).to_string();
+        assert_eq!(message, "fix out of order: 59 s is before 60 s");
+
+        // The fix at 59 s has no index.
+        let last = Fix::new(60, 51., 6., 200).unwrap();
+        assert_ok!(optimizer.push(last));
+        let finish = assert_some!(optimizer.solve().olc_distance).finish();
+        assert_eq!((finish.index, finish.fix), (3, last));
+    }
+
+    #[test]
     fn lines_between_fixes_at_one_place() {
         let mut optimizer = ContestOptimizer::new();
         for _ in 0..3 {
-            optimizer.push(fix(50., 6., 200));
+            optimizer.push(fix(50., 6., 200)).unwrap();
         }
         let routes = optimizer.solve();
         let line = assert_some!(routes.straight_line);
@@ -554,7 +599,7 @@ mod tests {
         ];
         let mut optimizer = ContestOptimizer::new();
         for fix in fixes {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
         }
         let routes = optimizer.solve();
 
@@ -582,7 +627,7 @@ mod tests {
         ];
         let mut optimizer = ContestOptimizer::new();
         for fix in fixes {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
         }
         let routes = optimizer.solve();
 
@@ -610,7 +655,7 @@ mod tests {
             .map(|i| fix(50. + f64::from(i % 2), 6., 1000 - i))
             .collect();
         for (i, &fix) in fixes.iter().enumerate() {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
             let routes = optimizer.solve();
 
             // Each fix is one degree of latitude from the one before it.
@@ -631,8 +676,8 @@ mod tests {
     fn solve_while_continues_an_interrupted_calculation() {
         let mut optimizer = ContestOptimizer::new();
         assert_matches!(optimizer.solve_while(|| false), Solution::Final(_));
-        optimizer.push(fix(50., 6., 1000));
-        optimizer.push(fix(51., 6., 1000));
+        optimizer.push(fix(50., 6., 1000)).unwrap();
+        optimizer.push(fix(51., 6., 1000)).unwrap();
 
         let Solution::Interim(routes) = optimizer.solve_while(|| false) else {
             panic!("the calculation did not start");
@@ -675,7 +720,7 @@ mod tests {
         let mut n = 0;
         loop {
             while n < fixes.len() && rng.unit() < 0.5 {
-                optimizer.push(fixes[n]);
+                optimizer.push(fixes[n]).unwrap();
                 n += 1;
             }
             if n == 0 {

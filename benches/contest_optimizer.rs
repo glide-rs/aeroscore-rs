@@ -49,7 +49,7 @@ fn glide(n: usize) -> Vec<Fix> {
             // The sine of a square has no regular period.
             let latitude = 47. + 0.000_018 * (x * x).sin();
             let altitude = 3000. - 0.75 * x + 400. * (x / 233.).cos();
-            Fix::new(latitude, 8. + 0.000_4 * x, altitude as i32).unwrap()
+            Fix::new(i as i32, latitude, 8. + 0.000_4 * x, altitude as i32).unwrap()
         })
         .collect()
 }
@@ -57,7 +57,7 @@ fn glide(n: usize) -> Vec<Fix> {
 fn from_scratch(fixes: &[Fix]) -> Routes {
     let mut optimizer = ContestOptimizer::new();
     for &fix in fixes {
-        optimizer.push(fix);
+        optimizer.push(fix).unwrap();
     }
     optimizer.solve()
 }
@@ -65,7 +65,7 @@ fn from_scratch(fixes: &[Fix]) -> Routes {
 fn one_fix_at_a_time(fixes: &[Fix]) -> Routes {
     let mut optimizer = ContestOptimizer::new();
     for &fix in fixes {
-        optimizer.push(fix);
+        optimizer.push(fix).unwrap();
         optimizer.solve();
     }
     optimizer.solve()
@@ -86,7 +86,6 @@ fn recorded_flights(c: &mut Criterion) {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/flights");
     for name in RECORDED_FLIGHTS {
         let fixes = common::fixes(&directory.join(format!("{name}.igc.gz")));
-        let fixes: Vec<_> = fixes.into_iter().map(|(_, fix)| fix).collect();
         measure(c, name, &fixes);
     }
 }

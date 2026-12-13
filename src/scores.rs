@@ -227,7 +227,7 @@ mod tests {
     fn solve(fixes: &[Fix]) -> Routes {
         let mut optimizer = ContestOptimizer::new();
         for &fix in fixes {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
         }
         optimizer.solve()
     }

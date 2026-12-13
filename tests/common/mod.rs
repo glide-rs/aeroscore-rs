@@ -16,15 +16,19 @@ pub fn lines(path: &Path) -> impl Iterator<Item = Line> {
     Reader::new(content, Policy::lenient()).map(Result::unwrap)
 }
 
-/// Returns the valid fixes of a flight with their times, in the order of the
-/// file.
+/// Returns the valid fixes of a flight in the order of the file.
+///
+/// The times are Unix timestamps.
 ///
 /// The altitude is the pressure altitude. A file without pressure altitudes
 /// contains only zeros for them. The altitude is then the GNSS altitude.
-pub fn fixes(path: &Path) -> Vec<(Timestamp, Fix)> {
-    let fixes: Vec<(Timestamp, BRecord)> = lines(path)
+pub fn fixes(path: &Path) -> Vec<Fix> {
+    let fixes: Vec<(i32, BRecord)> = lines(path)
         .filter_map(|line| match line.record {
-            Record::B(fix) if fix.valid => Some((line.timestamp.unwrap().try_into().unwrap(), fix)),
+            Record::B(fix) if fix.valid => {
+                let time: Timestamp = line.timestamp.unwrap().try_into().unwrap();
+                Some((time.as_second().try_into().unwrap(), fix))
+            }
             _ => None,
         })
         .collect();
@@ -37,8 +41,7 @@ pub fn fixes(path: &Path) -> Vec<(Timestamp, Fix)> {
             } else {
                 fix.gnss_altitude
             };
-            let fix = Fix::new(fix.lat(), fix.lon(), altitude.into()).unwrap();
-            (time, fix)
+            Fix::new(time, fix.lat(), fix.lon(), altitude.into()).unwrap()
         })
         .collect()
 }
