@@ -23,7 +23,7 @@ fn solve(routes: &mut ClosedRoutes) -> usize {
 }
 
 fn from_scratch(fixes: &[Fix]) -> ClosedRoutes {
-    let mut routes = ClosedRoutes::new();
+    let mut routes = ClosedRoutes::new(RouteSet::ALL);
     for &fix in fixes {
         routes.push(fix);
     }
@@ -32,7 +32,7 @@ fn from_scratch(fixes: &[Fix]) -> ClosedRoutes {
 }
 
 fn one_fix_at_a_time(fixes: &[Fix]) -> ClosedRoutes {
-    let mut routes = ClosedRoutes::new();
+    let mut routes = ClosedRoutes::new(RouteSet::ALL);
     for &fix in fixes {
         routes.push(fix);
         solve(&mut routes);
@@ -111,7 +111,7 @@ fn assert_same_distances(a: [f64; 2], b: [f64; 2], name: &str) {
 
 /// Compares a calculation after each fix with calculations from scratch.
 fn check(name: &str, fixes: &[Fix]) {
-    let mut routes = ClosedRoutes::new();
+    let mut routes = ClosedRoutes::new(RouteSet::ALL);
     let mut previous = [0.; 2];
     for (i, &fix) in fixes.iter().enumerate() {
         routes.push(fix);
@@ -147,7 +147,7 @@ fn interrupted_calculations() {
     for seed in 0..30 {
         let mut rng = Rng::new(seed);
         for (name, fixes) in traces::scenarios(seed, 200) {
-            let mut routes = ClosedRoutes::new();
+            let mut routes = ClosedRoutes::new(RouteSet::ALL);
             let mut previous = [0.; 2];
             let mut n = 0;
             while n < fixes.len() || !routes.is_final() {
@@ -314,13 +314,13 @@ fn long_periods_in_one_place() {
     let laps = [("150 m", 150.), ("1 km", 1000.), ("5 km", 5000.)]
         .map(|(name, radius)| (name, local_flights::laps(3600, radius), radius));
     for (name, fixes, radius) in [wait].into_iter().chain(laps) {
-        let mut live = ClosedRoutes::new();
+        let mut live = ClosedRoutes::new(RouteSet::ALL);
         let mut steps = 0;
         for &fix in &fixes {
             live.push(fix);
             steps += solve(&mut live);
         }
-        let mut scratch = ClosedRoutes::new();
+        let mut scratch = ClosedRoutes::new(RouteSet::ALL);
         for &fix in &fixes {
             scratch.push(fix);
         }

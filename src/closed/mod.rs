@@ -83,7 +83,7 @@ mod tests;
 mod tree;
 mod triangle;
 
-use crate::Fix;
+use crate::{Fix, RouteSet};
 use out_and_return::OutAndReturn;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -91,6 +91,7 @@ use tree::{NodeId, Tree};
 
 /// Finds the largest FAI triangle and the best out-and-return.
 pub struct ClosedRoutes {
+    selected: RouteSet,
     tree: Tree,
     stage: Stage,
     /// The windows that are not a part of another window, in time order.
@@ -197,8 +198,10 @@ impl<const N: usize> PartialEq for Candidate<N> {
 impl<const N: usize> Eq for Candidate<N> {}
 
 impl ClosedRoutes {
-    pub fn new() -> Self {
+    /// The results for routes that are not in `selected` are not correct.
+    pub fn new(selected: RouteSet) -> Self {
         Self {
+            selected,
             tree: Tree::new(),
             stage: Stage::IndexFixes,
             windows: Vec::new(),
@@ -299,12 +302,16 @@ impl ClosedRoutes {
         if let Some(&window) = longest_window {
             self.move_center(window);
             let root = self.tree.root();
-            self.best_triples.push(Candidate::unbounded([root; 3]));
-            self.pairs.push(Candidate::unbounded([root; 2]));
-            // The search examines this pair first. It usually finds a long
-            // outbound leg, which then excludes many other pairs.
-            let start = NodeId::leaf(window.start);
-            self.pairs.push(Candidate::unbounded([start, root]));
+            if self.selected.contains(RouteSet::TRIANGLE) {
+                self.best_triples.push(Candidate::unbounded([root; 3]));
+            }
+            if self.selected.contains(RouteSet::OUT_AND_RETURN) {
+                self.pairs.push(Candidate::unbounded([root; 2]));
+                // The search examines this pair first. It usually finds a long
+                // outbound leg, which then excludes many other pairs.
+                let start = NodeId::leaf(window.start);
+                self.pairs.push(Candidate::unbounded([start, root]));
+            }
         }
     }
 
@@ -317,7 +324,9 @@ impl ClosedRoutes {
 
         let window = Window { start, finish };
         let settled = if start < finish {
-            self.pairs.push(Candidate::unbounded([self.tree.root(); 2]));
+            if self.selected.contains(RouteSet::OUT_AND_RETURN) {
+                self.pairs.push(Candidate::unbounded([self.tree.root(); 2]));
+            }
             self.add_window(window)
         } else {
             window

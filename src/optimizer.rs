@@ -158,7 +158,7 @@ impl ContestOptimizer {
         Self {
             selected: routes,
             fixes: Vec::new(),
-            closed: routes.intersects(closed).then(ClosedRoutes::new),
+            closed: routes.intersects(closed).then(|| ClosedRoutes::new(routes)),
             free: routes.intersects(free).then(|| FreeDistance::new(routes)),
             speed: routes.intersects(speed).then(SpeedRoutes::new),
             was_speed_step: false,
@@ -905,6 +905,19 @@ mod tests {
         assert_lt!(three, both);
         assert_lt!(line, three);
         assert_lt!(olc_distance, line);
+    }
+
+    #[test]
+    fn no_steps_for_other_closed_routes() {
+        let fixes = traces::scenarios(0, 200).swap_remove(0).1;
+        let [triangle, out_and_return, both] = [
+            RouteSet::TRIANGLE,
+            RouteSet::OUT_AND_RETURN,
+            RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN,
+        ]
+        .map(|selected| steps(selected, &fixes));
+        assert_lt!(triangle, both);
+        assert_lt!(out_and_return, both);
     }
 
     /// The free distance is slow on this flight. It must not delay the speed
