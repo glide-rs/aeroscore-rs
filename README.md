@@ -97,6 +97,11 @@ The speed routes add at most 0.9 seconds for a recorded flight. With a
 calculation after each fix, they add at most 11 seconds in total and 8 ms for one
 fix. An optimizer does not look for them if the `RouteSet` does not contain them.
 
+A smaller `RouteSet` needs less time. For the 15 recorded flights in this
+repository, with a calculation after each fix, all routes need 25 seconds in
+total. `WEGLIDE` needs 8 seconds, `OLC_PLUS` 7 seconds, and `DMST_FREE`
+11 seconds.
+
 The calculation time has no fixed limit. Long generated flights with many routes
 of almost the same distance can need minutes. The worst case for the speed routes
 is a straight line with GPS noise. After two hours, each fix can need more than
