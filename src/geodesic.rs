@@ -87,6 +87,12 @@ impl Position {
 /// 4,000 km.
 pub const NEAR_SLOPE: f64 = 1.1;
 
+/// The largest chord in meters from the first fix of a flight for
+/// [`NEAR_SLOPE`].
+///
+/// The chord between two such fixes is at most 4,000 km.
+pub const NEAR_LIMIT: f64 = 2_000_000.;
+
 /// An upper limit for the slope of [`max_distance()`] for all chords.
 ///
 /// The linear part of the bound has this slope.

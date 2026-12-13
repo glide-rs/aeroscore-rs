@@ -13,8 +13,10 @@ mod fix;
 mod free;
 mod geodesic;
 mod optimizer;
+mod path;
 mod rules;
 mod scores;
+mod span;
 #[cfg(test)]
 mod testing;
 

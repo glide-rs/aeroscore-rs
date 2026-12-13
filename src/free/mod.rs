@@ -75,16 +75,14 @@
 //! fix is at most proportional to n². The calculation is slow if many routes
 //! have almost the same length, because the bounds then exclude few spans.
 
-mod path;
 mod rows;
-mod span;
 mod trace;
 
 use crate::Fix;
+use crate::path::{MAX_LEGS, Path};
 use crate::rules;
-use path::{MAX_LEGS, Path};
+use crate::span::Span;
 use rows::Rows;
-use span::Span;
 use std::collections::VecDeque;
 use trace::Trace;
 
