@@ -58,6 +58,41 @@ impl Routes {
             olc_distance,
         })
     }
+
+    /// Returns the [WeGlide Speed] score.
+    ///
+    /// `None` only if [`Self::speed_2_turnpoints`] is `None`.
+    ///
+    /// [WeGlide Speed]: https://docs.weglide.org/contests/international/sprint.html
+    pub fn weglide_speed(&self) -> Option<SpeedScore> {
+        self.speed_2_turnpoints.clone().map(SpeedScore::new)
+    }
+
+    /// Returns the [DMSt] speed score.
+    ///
+    /// The raw points are the same as for [`Self::weglide_speed()`]. The
+    /// contests can use different handicaps.
+    ///
+    /// `None` only if [`Self::speed_2_turnpoints`] is `None`.
+    ///
+    /// [DMSt]: https://docs.weglide.org/contests/national/dmst.html
+    pub fn dmst_speed(&self) -> Option<SpeedScore> {
+        self.speed_2_turnpoints.clone().map(SpeedScore::new)
+    }
+
+    /// Returns the [Speed-OLC] score.
+    ///
+    /// The score for the [OLC League] can be lower. Its rules take the turnpoints
+    /// from the OLC Classic route, and the average speed must be at least
+    /// 20 km/h.
+    ///
+    /// `None` only if [`Self::speed_3_turnpoints`] is `None`.
+    ///
+    /// [Speed-OLC]: https://www.onlinecontest.org/olc-3.0/segelflugszene/cms.html?url=rules_overview%2Fb3_en
+    /// [OLC League]: https://www.onlinecontest.org/olc-3.0/segelflugszene/cms.html?url=rules_overview%2Fb5_en
+    pub fn speed_olc(&self) -> Option<SpeedScore> {
+        self.speed_3_turnpoints.clone().map(SpeedScore::new)
+    }
 }
 
 fn kilometers(meters: f64) -> f64 {
@@ -214,6 +249,36 @@ impl OlcPlusScore {
     }
 }
 
+/// The speed score of a flight.
+///
+/// The points are the distance of the route in kilometers, divided by 2 hours.
+/// The contests always use 2 hours, also if the route needs less time.
+///
+/// [`Routes::weglide_speed()`], [`Routes::dmst_speed()`], and
+/// [`Routes::speed_olc()`] calculate it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpeedScore {
+    points: f64,
+    route: Route,
+}
+
+impl SpeedScore {
+    fn new(route: Route) -> Self {
+        let points = kilometers(route.distance()) / 2.;
+        Self { points, route }
+    }
+
+    /// Returns the [raw points](Routes#scores).
+    pub fn points(&self) -> f64 {
+        self.points
+    }
+
+    /// Returns the speed route.
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +308,9 @@ mod tests {
         assert_none!(routes.weglide());
         assert_none!(routes.dmst_free());
         assert_none!(routes.olc_plus());
+        assert_none!(routes.weglide_speed());
+        assert_none!(routes.dmst_speed());
+        assert_none!(routes.speed_olc());
     }
 
     #[test]
@@ -251,6 +319,26 @@ mod tests {
         assert_eq!(assert_some!(routes.weglide()).points(), 0.);
         assert_eq!(assert_some!(routes.dmst_free()).points(), 0.);
         assert_eq!(assert_some!(routes.olc_plus()).points(), 0.);
+        assert_eq!(assert_some!(routes.speed_olc()).points(), 0.);
+    }
+
+    /// The divisor is 2 hours, but the route needs only 4 seconds.
+    #[test]
+    fn speed() {
+        let longitudes = [0., 1., 0., 1., 0.].into_iter().enumerate();
+        let fixes: Vec<_> = longitudes
+            .map(|(i, longitude)| Fix::new(i as i32, 0., longitude, 500).unwrap())
+            .collect();
+        let routes = solve(&fixes);
+
+        for score in [routes.weglide_speed(), routes.dmst_speed()] {
+            let score = assert_some!(score);
+            assert_points(score.points(), 1.5 * DEGREE);
+            assert_eq!(score.route().points().len(), 4);
+        }
+        let score = assert_some!(routes.speed_olc());
+        assert_points(score.points(), 2. * DEGREE);
+        assert_eq!(Some(score.route()), routes.speed_3_turnpoints.as_ref());
     }
 
     #[test]

@@ -359,8 +359,11 @@ pub enum Solution {
 ///
 /// [`weglide()`](Self::weglide), [`dmst_free()`](Self::dmst_free), and
 /// [`olc_plus()`](Self::olc_plus) combine the routes into the scores of the
-/// online contests. The scores contain *raw points*: they are not rounded, and
-/// they do not include the handicap of the aircraft or a minimum score.
+/// online contests. [`weglide_speed()`](Self::weglide_speed),
+/// [`dmst_speed()`](Self::dmst_speed), and [`speed_olc()`](Self::speed_olc)
+/// return the scores for the speed. All scores contain *raw points*: they are
+/// not rounded, and they do not include the handicap of the aircraft or a
+/// minimum score.
 ///
 /// For a flight with several sections without engine use, compare the points of
 /// the sections for each score.

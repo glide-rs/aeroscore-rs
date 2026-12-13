@@ -26,7 +26,7 @@ pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
     Triangle,
 };
-pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, WeGlideScore};
+pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, SpeedScore, WeGlideScore};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
