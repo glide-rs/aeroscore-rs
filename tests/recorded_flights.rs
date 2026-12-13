@@ -13,7 +13,8 @@
 //! loggers write personal data into comments, also in an encoded form.
 
 use aeroscore::{
-    ContestOptimizer, Fix, Line as RouteLine, OutAndReturn, Route, RoutePoint, Triangle,
+    AreaBonus, ContestOptimizer, DmstFreeRoute, DmstFreeScore, Fix, Line as RouteLine,
+    OlcPlusScore, OutAndReturn, Route, RoutePoint, Triangle, WeGlideScore,
 };
 use claims::assert_le;
 use common::{fixes, lines};
@@ -102,7 +103,9 @@ const TOLERANCE: f64 = 0.01;
 /// The largest permitted difference in meters for triangles.
 const TRIANGLE_TOLERANCE: f64 = 1.;
 
-/// The best routes of a flight. All recorded flights have a triangle.
+/// The best routes and the scores of a flight.
+///
+/// All recorded flights have a triangle.
 struct BestRoutes {
     /// The best routes with at most 5 and at most 3 turnpoints.
     free: [Route; 2],
@@ -110,11 +113,17 @@ struct BestRoutes {
     out_and_return: OutAndReturn,
     straight_line: RouteLine,
     olc_distance: RouteLine,
+    weglide: WeGlideScore,
+    dmst_free: DmstFreeScore,
+    olc_plus: OlcPlusScore,
 }
 
 fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
     let routes = optimizer.solve();
     BestRoutes {
+        weglide: routes.weglide().unwrap(),
+        dmst_free: routes.dmst_free().unwrap(),
+        olc_plus: routes.olc_plus().unwrap(),
         free: [routes.free_5_turnpoints, routes.free_3_turnpoints].map(Option::unwrap),
         triangle: routes.triangle.unwrap(),
         out_and_return: routes.out_and_return.unwrap(),
@@ -177,6 +186,23 @@ fn describe(routes: &BestRoutes) -> String {
     ] {
         add_route(name, line.distance(), &[line.start(), line.finish()]);
     }
+
+    let area_bonus = match routes.weglide.area_bonus() {
+        AreaBonus::Triangle(_) => "FAI triangle",
+        AreaBonus::OutAndReturn(_) => "out-and-return",
+    };
+    let dmst_route = match routes.dmst_free.route() {
+        DmstFreeRoute::FreeDistance(_) => "3 turnpoints",
+        DmstFreeRoute::Triangle(_) => "FAI triangle",
+        DmstFreeRoute::OutAndReturn(_) => "out-and-return",
+        DmstFreeRoute::StraightLine(_) => "straight line",
+    };
+    let points = routes.weglide.points();
+    writeln!(text, "WeGlide Free: {points:.2} points, {area_bonus}").unwrap();
+    let points = routes.dmst_free.points();
+    writeln!(text, "DMSt free flight: {points:.2} points, {dmst_route}").unwrap();
+    let points = routes.olc_plus.points();
+    writeln!(text, "OLC Plus: {points:.2} points").unwrap();
     text
 }
 

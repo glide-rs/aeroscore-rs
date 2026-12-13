@@ -284,6 +284,32 @@ pub enum Solution {
 /// The best routes of a flight.
 ///
 /// [`ContestOptimizer`] describes the rules for each one.
+///
+/// # Scores
+///
+/// [`weglide()`](Self::weglide), [`dmst_free()`](Self::dmst_free), and
+/// [`olc_plus()`](Self::olc_plus) combine the routes into the scores of the
+/// online contests. The scores contain *raw points*: they are not rounded, and
+/// they do not include the handicap of the aircraft or a minimum score.
+///
+/// For a flight with several sections without engine use, compare the points of
+/// the sections for each score.
+///
+/// ```
+/// use aeroscore::{AreaBonus, ContestOptimizer, Fix};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let mut optimizer = ContestOptimizer::new();
+/// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
+/// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
+/// optimizer.push(Fix::new(50.82, 6.18, 980)?);
+///
+/// let score = optimizer.solve().weglide().ok_or("the flight has no fixes")?;
+/// assert_eq!(score.points().round(), 127.);
+/// assert!(matches!(score.area_bonus(), AreaBonus::OutAndReturn(_)));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Routes {

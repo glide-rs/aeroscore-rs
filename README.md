@@ -20,6 +20,8 @@ Features
   the start and the finish
 - The longest straight line between any two fixes, and the longest one from the
   first fix (OLC Distance)
+- Raw points for WeGlide Free, DMSt flights without a declared task, and OLC
+  Plus
 - Distances on the WGS84 ellipsoid, with an accuracy of 1 m
 - The 1000 m rule: the start altitude is lower than the finish altitude plus
   1000 m (not for the straight lines)
@@ -28,7 +30,8 @@ Features
 A contest server can give a different result, for example if it uses another
 altitude source or selects the route in a flat projection.
 
-Points and combined contest scores are not supported.
+The points do not include the handicap of the aircraft. Speed scores and
+declared tasks are not supported.
 
 
 Usage
@@ -46,14 +49,17 @@ fn main() -> Result<(), aeroscore::InvalidCoordinates> {
     optimizer.push(Fix::new(50.41, 6.53, 980)?);
 
     let routes = optimizer.solve();
-    if let Some(route) = routes.free_5_turnpoints {
+    if let Some(route) = &routes.free_5_turnpoints {
         println!("{:.1} km", route.distance() / 1000.);
         for point in route.points() {
             println!("fix {}: {:?}", point.index, point.fix);
         }
     }
-    if let Some(triangle) = routes.triangle {
+    if let Some(triangle) = &routes.triangle {
         println!("FAI triangle: {:.1} km", triangle.distance() / 1000.);
+    }
+    if let Some(score) = routes.weglide() {
+        println!("WeGlide Free: {:.2} points", score.points());
     }
 
     Ok(())
