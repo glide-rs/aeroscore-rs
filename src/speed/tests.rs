@@ -30,7 +30,7 @@ fn solve(routes: &mut SpeedRoutes) -> usize {
 }
 
 fn from_scratch(fixes: &[Fix]) -> SpeedRoutes {
-    let mut routes = SpeedRoutes::new();
+    let mut routes = SpeedRoutes::new(RouteSet::ALL);
     for &fix in fixes {
         routes.push(fix);
     }
@@ -39,7 +39,7 @@ fn from_scratch(fixes: &[Fix]) -> SpeedRoutes {
 }
 
 fn one_fix_at_a_time(fixes: &[Fix]) -> SpeedRoutes {
-    let mut routes = SpeedRoutes::new();
+    let mut routes = SpeedRoutes::new(RouteSet::ALL);
     for &fix in fixes {
         routes.push(fix);
         solve(&mut routes);
@@ -217,7 +217,7 @@ fn one_climb_makes_many_starts_valid() {
 fn generated_flights_in_progress() {
     for seed in 0..20 {
         for (name, fixes) in generated_flights(seed, 300) {
-            let mut routes = SpeedRoutes::new();
+            let mut routes = SpeedRoutes::new(RouteSet::ALL);
             let mut previous = [0.; 2];
             for (i, &fix) in fixes.iter().enumerate() {
                 routes.push(fix);
@@ -243,7 +243,7 @@ fn interrupted_calculations() {
     for seed in 0..20 {
         let mut rng = Rng::new(seed);
         for (name, fixes) in generated_flights(seed, 300) {
-            let mut routes = SpeedRoutes::new();
+            let mut routes = SpeedRoutes::new(RouteSet::ALL);
             let mut previous = [0.; 2];
             for chunk in fixes.chunks(1 + rng.index(100)) {
                 for &fix in chunk {
@@ -313,7 +313,7 @@ fn long_waits_and_circles() {
     let laps = [("laps 1 km", 1_000.), ("laps 10 km", 10_000.)]
         .map(|(name, radius)| (name, local_flights::laps(20_000, radius), 200));
     for (name, fixes, max_steps) in [wait].into_iter().chain(laps) {
-        let mut routes = SpeedRoutes::new();
+        let mut routes = SpeedRoutes::new(RouteSet::ALL);
         let mut steps = 0;
         for &fix in &fixes {
             routes.push(fix);

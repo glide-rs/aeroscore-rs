@@ -150,6 +150,7 @@ impl Turnpoints {
 /// Finds the longest speed routes with at most two and at most three
 /// turnpoints.
 pub struct SpeedRoutes {
+    selected: RouteSet,
     trace: Trace,
 
     /// The next finish that the optimizer has to examine.
@@ -272,8 +273,10 @@ struct MissingPrefix {
 }
 
 impl SpeedRoutes {
-    pub fn new() -> Self {
+    /// The results for routes that are not in `selected` are not correct.
+    pub fn new(selected: RouteSet) -> Self {
         Self {
+            selected,
             trace: Trace::new(),
             finish: 0,
             task: Task::AddFinish,
@@ -403,14 +406,16 @@ impl SpeedRoutes {
         }
     }
 
-    /// Starts the search for a route to the finish, if a route to it can be
-    /// longer than the longest known one.
+    /// Starts the search for a route to the finish, if its number of turnpoints
+    /// is selected and if a route to it can be longer than the longest known
+    /// one.
     fn find_route(&mut self, turnpoints: Turnpoints) {
         let (finish, start, legs) = (self.finish, self.window.start, turnpoints.legs());
         let known = self.longest[turnpoints as usize];
         let longest_leg = self.longest_legs.front().map_or(0., |leg| leg.1);
         let track = self.trace.track(start, finish);
-        if track.min(legs as f64 * longest_leg) > known.length + FINISH_TOLERANCE {
+        let can_be_longer = track.min(legs as f64 * longest_leg) > known.length + FINISH_TOLERANCE;
+        if can_be_longer && self.selected.contains(turnpoints.route()) {
             if !self.samples.prepare(&self.trace, start, finish) {
                 return;
             }
