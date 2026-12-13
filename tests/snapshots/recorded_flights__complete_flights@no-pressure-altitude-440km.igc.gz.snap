@@ -33,6 +33,19 @@ straight line: 98.36 km
 OLC Distance: 67.44 km
   fix     0   52.22473     8.86483     89 m
   fix 14105   51.91797     9.71307    641 m
+speed, 2 turnpoints: 211.09 km
+  fix  4608   52.27447     8.41580    449 m
+  fix  6998   52.12893     9.41787    541 m
+  fix  9909   52.27900     8.40288    441 m
+  fix 11758   52.15845     9.39810    555 m
+speed, 3 turnpoints: 214.49 km
+  fix  4482   52.25842     8.46398    486 m
+  fix  4608   52.27447     8.41580    449 m
+  fix  6998   52.12893     9.41787    541 m
+  fix  9909   52.27900     8.40288    441 m
+  fix 11682   52.16023     9.39352    544 m
 WeGlide Free: 472.05 points, out-and-return
 DMSt free flight: 318.49 points, 3 turnpoints
 OLC Plus: 466.88 points
+WeGlide Speed: 105.55 points
+Speed-OLC: 107.24 points
