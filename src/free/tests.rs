@@ -3,7 +3,7 @@ use super::*;
 use crate::geodesic::Ellipsoid;
 use crate::testing::oracle::Oracle;
 use crate::testing::{Rng, fix, near_ties, traces, wrap_longitude};
-use claims::assert_le;
+use claims::{assert_ge, assert_le, assert_lt};
 
 /// The largest permitted error in meters.
 ///
@@ -46,6 +46,32 @@ fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
     length
 }
 
+/// Checks the straight line and the OLC Distance, and returns their lengths in
+/// meters.
+#[track_caller]
+fn assert_valid_lines(optimizer: &FreeDistance) -> [f64; 2] {
+    let fixes = optimizer.fixes();
+    let ellipsoid = Ellipsoid::wgs84();
+    let assert_length = |(length, [start, finish]): (f64, [usize; 2])| {
+        let distance = ellipsoid.distance(&fixes[start], &fixes[finish]);
+        assert_le!((distance - length).abs(), 1e-6);
+        length
+    };
+
+    let olc_distance = optimizer.olc_distance();
+    assert_eq!(olc_distance.1[0], 0);
+    let olc_length = assert_length(olc_distance);
+    let Some(straight_line) = optimizer.straight_line() else {
+        assert_eq!(olc_length, 0.);
+        return [0.; 2];
+    };
+    let (_, [start, finish]) = straight_line;
+    assert_lt!(start, finish);
+    let straight_length = assert_length(straight_line);
+    assert_ge!(straight_length, olc_length);
+    [straight_length, olc_length]
+}
+
 fn solve(optimizer: &mut FreeDistance) {
     while !optimizer.is_final() {
         optimizer.step();
@@ -69,10 +95,72 @@ fn check_with_tuning(name: &str, fixes: &[Fix], tuning: fn() -> Tuning) {
         live.push(fix);
         solve(&mut live);
         assert_longest(&live, &oracle, name);
+        assert_valid_lines(&live);
         complete.push(fix);
     }
     solve(&mut complete);
     assert_longest(&complete, &oracle, name);
+    assert_same_lines(&live, &complete, name);
+}
+
+/// Compares the lines of two complete calculations for the same flight.
+#[track_caller]
+fn assert_same_lines(a: &FreeDistance, b: &FreeDistance, name: &str) {
+    let [a, b] = [a, b].map(assert_valid_lines);
+    assert_le!((a[0] - b[0]).abs(), SEARCH_TOLERANCE + 1e-6, "{name}");
+    assert_eq!(a[1], b[1], "{name}");
+}
+
+/// Interrupts the calculation after a random number of steps, and adds fixes.
+#[test]
+fn interrupted_lines() {
+    for seed in 0..20 {
+        let mut rng = Rng::new(seed);
+        for (name, fixes) in traces::scenarios(seed, 60) {
+            let fixes = traces::with_jumps(&mut rng, &fixes, 20);
+            let mut optimizer = FreeDistance::new();
+            let mut previous = [0.; 2];
+            let mut rest = fixes.iter();
+            while !rest.as_slice().is_empty() || !optimizer.is_final() {
+                for &fix in rest.by_ref().take(1 + rng.index(3)) {
+                    optimizer.push(fix);
+                }
+                for _ in 0..rng.index(60) {
+                    optimizer.step();
+                }
+                let lengths = assert_valid_lines(&optimizer);
+                for (length, previous) in lengths.iter().zip(previous) {
+                    assert_ge!(*length, previous, "{name}");
+                }
+                previous = lengths;
+            }
+
+            let mut complete = FreeDistance::new();
+            for &fix in &fixes {
+                complete.push(fix);
+            }
+            solve(&mut complete);
+            assert_same_lines(&optimizer, &complete, &name);
+        }
+    }
+}
+
+/// Each new fix makes the line longer by less than the search tolerance.
+#[test]
+fn small_improvements_of_the_straight_line() {
+    let mut optimizer = FreeDistance::new();
+    let fixes = [(0., 10.), (0., 0.)].map(|(lat, lon)| fix(lat, lon, 500));
+    for fix in fixes {
+        optimizer.push(fix);
+    }
+    for i in 0..5_000 {
+        let finish = fix(0., 20. + f64::from(i) * 1e-9, 500);
+        optimizer.push(finish);
+        solve(&mut optimizer);
+        let [length, _] = assert_valid_lines(&optimizer);
+        let expected = Ellipsoid::wgs84().distance(&fixes[1], &finish);
+        assert_le!((length - expected).abs(), SEARCH_TOLERANCE + 1e-6);
+    }
 }
 
 #[test]

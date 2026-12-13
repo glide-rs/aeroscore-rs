@@ -35,6 +35,13 @@
 //! The queue waits because a later finish can give a longer route. The
 //! optimizer can then drop finishes from the queue without a search.
 //!
+//! # Lines
+//!
+//! The *straight line* is the longest path with one leg. The *OLC Distance* is
+//! the longest one that starts at the first fix. The 1000 m rule does not apply
+//! to them. Neither needs its own search: step 1 measures the distance from the
+//! first fix to each new one, and finds the longest prefix with one leg.
+//!
 //! # Pruning
 //!
 //! A search examines [`Span`]s of fixes instead of single fixes. For each span,
@@ -57,6 +64,10 @@
 //! finish in the queue. Thus a route with six legs is at most 2.8 mm shorter
 //! than the longest one, plus rounding errors. If several routes are inside
 //! this tolerance, the result can be any of them.
+//!
+//! The straight line is at most [`SEARCH_TOLERANCE`] shorter than the longest
+//! one, because each finish has its own search. The OLC Distance uses all
+//! distances from the first fix, so it has only rounding errors.
 //!
 //! # Cost
 //!
@@ -166,6 +177,10 @@ pub struct FreeDistance {
 
     /// The longest known route for each variant of [`Turnpoints`].
     longest: [Path; 2],
+    /// The longest known path with one leg between two different fixes.
+    straight_line: Option<Path>,
+    /// The longest known path with one leg that starts at the first fix.
+    olc_distance: Path,
 }
 
 /// One part of the work for a new fix.
@@ -302,6 +317,8 @@ impl FreeDistance {
             searches_before_row: None,
             unused: Vec::new(),
             longest: [Path::at(0); 2],
+            straight_line: None,
+            olc_distance: Path::at(0),
         }
     }
 
@@ -337,6 +354,25 @@ impl FreeDistance {
     pub fn longest(&self, turnpoints: Turnpoints) -> (f64, impl Iterator<Item = usize>) {
         let path = &self.longest[turnpoints as usize];
         (path.length, path.fixes(turnpoints.legs()))
+    }
+
+    /// Returns the length in meters, the start, and the finish of the longest
+    /// known straight line.
+    ///
+    /// The start and the finish are different fixes, also before the
+    /// calculation is complete.
+    pub fn straight_line(&self) -> Option<(f64, [usize; 2])> {
+        let line = self.straight_line?;
+        Some((line.length, [line.start(), line.second()]))
+    }
+
+    /// Returns the length in meters, the start, and the finish of the longest
+    /// known line from the first fix.
+    ///
+    /// There must be at least one fix.
+    pub fn olc_distance(&self) -> (f64, [usize; 2]) {
+        let line = self.olc_distance;
+        (line.length, [line.start(), line.second()])
     }
 
     /// Does one small part of the calculation.
@@ -375,6 +411,7 @@ impl FreeDistance {
                 }
             }
             Task::FindRoutes => {
+                self.offer_straight_line(self.prefix(fix, 1).path);
                 let legs = Turnpoints::Three.legs();
                 self.consider(fix, Turnpoints::Three, self.prefix(fix, legs).path);
                 let length = self.longest[Turnpoints::Five as usize].length;
@@ -405,6 +442,14 @@ impl FreeDistance {
         self.prefixes.push(std::array::from_fn(prefix));
         self.summaries.push(Summary::default());
 
+        if fix > 0 {
+            let line = self.prefix(fix, 1).path;
+            self.offer_straight_line(line);
+            if line.length > self.olc_distance.length {
+                self.olc_distance = line;
+            }
+        }
+
         // A part of the track exceeds its direct distance by at most as much as
         // the complete track. Thus the direct path from each start is within
         // the tolerance.
@@ -418,6 +463,13 @@ impl FreeDistance {
             self.consider(fix, turnpoints, path);
         }
         false
+    }
+
+    fn offer_straight_line(&mut self, line: Path) {
+        let is_longer = |longest: Path| line.length > longest.length;
+        if self.straight_line.is_none_or(is_longer) {
+            self.straight_line = Some(line);
+        }
     }
 
     /// Stores the longest path to a finish if it is valid.
