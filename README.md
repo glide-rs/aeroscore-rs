@@ -42,10 +42,11 @@ Usage
 ------------------------------------------------------------------------------
 
 ```rust
-use aeroscore::{ContestOptimizer, Fix};
+use aeroscore::{ContestOptimizer, Fix, RouteSet};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut optimizer = ContestOptimizer::new();
+    // Use `ContestOptimizer::all()` for all contests
+    let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE | RouteSet::WEGLIDE_SPEED);
 
     // Time in seconds, latitude and longitude in degrees, altitude in meters
     optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
@@ -76,6 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `solve()` blocks until the result is final. Use `solve_while()` to limit the
 calculation time.
 
+A `RouteSet` selects contests such as `WEGLIDE`, single routes such as
+`TRIANGLE`, or both. All other routes and scores are `None`.
+
 
 Performance
 ------------------------------------------------------------------------------
@@ -91,7 +95,7 @@ most 0.8 seconds in total and 11 ms for one fix.
 
 The speed routes add at most 0.9 seconds for a recorded flight. With a
 calculation after each fix, they add at most 11 seconds in total and 8 ms for one
-fix. `ContestOptimizer::without_speed()` does not look for them.
+fix. An optimizer does not look for them if the `RouteSet` does not contain them.
 
 The calculation time has no fixed limit. Long generated flights with many routes
 of almost the same distance can need minutes. The worst case for the speed routes

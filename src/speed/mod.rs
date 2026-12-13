@@ -80,11 +80,11 @@ mod samples;
 mod tests;
 mod trace;
 
-use crate::Fix;
 use crate::geodesic::max_excess;
 use crate::path::Path;
 use crate::rules::MAX_SPEED_DURATION;
 use crate::span::Span;
+use crate::{Fix, RouteSet};
 use samples::Samples;
 use std::collections::VecDeque;
 use trace::Trace;
@@ -136,6 +136,13 @@ impl Turnpoints {
         match self {
             Self::Two => 3,
             Self::Three => 4,
+        }
+    }
+
+    pub fn route(self) -> RouteSet {
+        match self {
+            Self::Two => RouteSet::SPEED_2_TURNPOINTS,
+            Self::Three => RouteSet::SPEED_3_TURNPOINTS,
         }
     }
 }

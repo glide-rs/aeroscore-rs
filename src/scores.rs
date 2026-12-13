@@ -1,10 +1,14 @@
-use crate::{Line, OutAndReturn, Route, Routes, Triangle};
+use crate::{Line, OutAndReturn, Route, RouteSet, Routes, Triangle};
 
 impl Routes {
     /// Returns the WeGlide Free score.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes, or if the selection does not contain
+    /// [`RouteSet::WEGLIDE`].
     pub fn weglide(&self) -> Option<WeGlideScore> {
+        if !self.selected().contains(RouteSet::WEGLIDE) {
+            return None;
+        }
         let free_distance = self.free_5_turnpoints.clone()?;
         let out_and_return = self.out_and_return.clone().map(AreaBonus::OutAndReturn);
         let triangle = self.triangle.clone().map(AreaBonus::Triangle);
@@ -21,8 +25,12 @@ impl Routes {
 
     /// Returns the DMSt score for a flight without a declared task.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes, or if the selection does not contain
+    /// [`RouteSet::DMST_FREE`].
     pub fn dmst_free(&self) -> Option<DmstFreeScore> {
+        if !self.selected().contains(RouteSet::DMST_FREE) {
+            return None;
+        }
         let straight_line = self.straight_line.clone();
         let out_and_return = self.out_and_return.clone();
         let triangle = self.triangle.clone();
@@ -44,8 +52,12 @@ impl Routes {
 
     /// Returns the OLC Plus score.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes, or if the selection does not contain
+    /// [`RouteSet::OLC_PLUS`].
     pub fn olc_plus(&self) -> Option<OlcPlusScore> {
+        if !self.selected().contains(RouteSet::OLC_PLUS) {
+            return None;
+        }
         let classic = self.free_5_turnpoints.clone()?;
         let triangle = self.triangle.clone();
         let olc_distance = self.olc_distance.clone()?;
@@ -290,7 +302,7 @@ mod tests {
     const DEGREE: f64 = 111.319_491;
 
     fn solve(fixes: &[Fix]) -> Routes {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for &fix in fixes {
             optimizer.push(fix).unwrap();
         }
@@ -311,6 +323,64 @@ mod tests {
         assert_none!(routes.weglide_speed());
         assert_none!(routes.dmst_speed());
         assert_none!(routes.speed_olc());
+    }
+
+    /// Each missing route could make the points too low.
+    #[test]
+    fn missing_routes() {
+        use RouteSet as Set;
+
+        let corners = [(0., 0.), (0., 1.), (0.87, 0.5), (0., 0.)];
+        let fixes = corners.map(|(lat, lon)| fix(lat, lon, 500));
+        let scores = |selected| {
+            let mut optimizer = ContestOptimizer::new(selected);
+            for fix in fixes {
+                optimizer.push(fix).unwrap();
+            }
+            let routes = optimizer.solve();
+            [
+                routes.weglide().map(|score| score.points()),
+                routes.dmst_free().map(|score| score.points()),
+                routes.olc_plus().map(|score| score.points()),
+                routes.weglide_speed().map(|score| score.points()),
+                routes.dmst_speed().map(|score| score.points()),
+                routes.speed_olc().map(|score| score.points()),
+            ]
+        };
+        let all = scores(Set::ALL);
+
+        let contests = [
+            (
+                Set::WEGLIDE,
+                &[Set::FREE_5_TURNPOINTS, Set::TRIANGLE, Set::OUT_AND_RETURN][..],
+            ),
+            (
+                Set::DMST_FREE,
+                &[
+                    Set::FREE_3_TURNPOINTS,
+                    Set::TRIANGLE,
+                    Set::OUT_AND_RETURN,
+                    Set::STRAIGHT_LINE,
+                ],
+            ),
+            (
+                Set::OLC_PLUS,
+                &[Set::FREE_5_TURNPOINTS, Set::TRIANGLE, Set::OLC_DISTANCE],
+            ),
+            (Set::WEGLIDE_SPEED, &[Set::SPEED_2_TURNPOINTS]),
+            (Set::DMST_SPEED, &[Set::SPEED_2_TURNPOINTS]),
+            (Set::SPEED_OLC, &[Set::SPEED_3_TURNPOINTS]),
+        ];
+        for (i, (contest, routes)) in contests.into_iter().enumerate() {
+            assert_points(assert_some!(scores(contest)[i]), assert_some!(all[i]));
+            for missing in routes {
+                let others = Set::NAMES
+                    .into_iter()
+                    .filter(|(route, _)| route != missing)
+                    .fold(Set::EMPTY, |set, (route, _)| set | route);
+                assert_none!(scores(others)[i], "{contest:?} without {missing:?}");
+            }
+        }
     }
 
     #[test]

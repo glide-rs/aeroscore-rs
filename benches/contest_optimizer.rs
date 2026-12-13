@@ -18,7 +18,7 @@
 //! Criterion compares each result with the previous run. It also warns that it
 //! needs more than 5 seconds for a slow flight. This warning is expected.
 
-use aeroscore::{ContestOptimizer, Fix, Routes};
+use aeroscore::{ContestOptimizer, Fix, RouteSet, Routes};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::path::Path;
 
@@ -57,7 +57,7 @@ fn glide(n: usize) -> Vec<Fix> {
 }
 
 fn from_scratch(fixes: &[Fix]) -> Routes {
-    let mut optimizer = ContestOptimizer::new();
+    let mut optimizer = ContestOptimizer::all();
     for &fix in fixes {
         optimizer.push(fix).unwrap();
     }
@@ -78,10 +78,11 @@ fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
     group.sample_size(10);
     group.bench_function("from scratch", |b| b.iter(|| from_scratch(fixes)));
     group.bench_function("one fix at a time", |b| {
-        b.iter(|| one_fix_at_a_time(ContestOptimizer::new(), fixes));
+        b.iter(|| one_fix_at_a_time(ContestOptimizer::all(), fixes));
     });
+    let without_speed = RouteSet::WEGLIDE | RouteSet::DMST_FREE | RouteSet::OLC_PLUS;
     group.bench_function("without speed routes", |b| {
-        b.iter(|| one_fix_at_a_time(ContestOptimizer::without_speed(), fixes));
+        b.iter(|| one_fix_at_a_time(ContestOptimizer::new(without_speed), fixes));
     });
     group.finish();
 }

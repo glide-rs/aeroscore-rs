@@ -78,10 +78,10 @@
 mod rows;
 mod trace;
 
-use crate::Fix;
 use crate::path::{MAX_LEGS, Path};
 use crate::rules;
 use crate::span::Span;
+use crate::{Fix, RouteSet};
 use rows::Rows;
 use std::collections::VecDeque;
 use trace::Trace;
@@ -134,6 +134,13 @@ impl Turnpoints {
         match self {
             Self::Five => MAX_LEGS,
             Self::Three => 4,
+        }
+    }
+
+    pub fn route(self) -> RouteSet {
+        match self {
+            Self::Five => RouteSet::FREE_5_TURNPOINTS,
+            Self::Three => RouteSet::FREE_3_TURNPOINTS,
         }
     }
 }
