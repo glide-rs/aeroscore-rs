@@ -13,7 +13,7 @@ const TOLERANCE: f64 = 0.005;
 /// Checks both routes against the rules and the brute-force solver.
 #[track_caller]
 fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
-    let n = optimizer.fixes().len();
+    let n = optimizer.trace.fixes().len();
     for turnpoints in [Turnpoints::Five, Turnpoints::Three] {
         let length = assert_valid(optimizer, turnpoints);
         let expected = oracle.longest_length(n, turnpoints.legs());
@@ -28,7 +28,7 @@ fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
 /// Checks that a route obeys all rules, and returns its length in meters.
 #[track_caller]
 fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
-    let fixes = optimizer.fixes();
+    let fixes = optimizer.trace.fixes();
     let (length, route) = optimizer.longest(turnpoints);
     let route: Vec<_> = route.collect();
     assert_eq!(route.len(), turnpoints.legs() + 1);
@@ -50,7 +50,7 @@ fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
 /// meters.
 #[track_caller]
 fn assert_valid_lines(optimizer: &FreeDistance) -> [f64; 2] {
-    let fixes = optimizer.fixes();
+    let fixes = optimizer.trace.fixes();
     let ellipsoid = Ellipsoid::wgs84();
     let assert_length = |(length, [start, finish]): (f64, [usize; 2])| {
         let distance = ellipsoid.distance(&fixes[start], &fixes[finish]);

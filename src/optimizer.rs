@@ -115,6 +115,7 @@ use thiserror::Error;
 /// # }
 /// ```
 pub struct ContestOptimizer {
+    fixes: Vec<Fix>,
     closed: ClosedRoutes,
     free: FreeDistance,
     speed: Option<SpeedRoutes>,
@@ -137,6 +138,7 @@ impl ContestOptimizer {
     /// [`Routes::speed_3_turnpoints`] are always `None`.
     pub fn without_speed() -> Self {
         Self {
+            fixes: Vec::new(),
             closed: ClosedRoutes::new(),
             free: FreeDistance::new(),
             speed: None,
@@ -158,7 +160,7 @@ impl ContestOptimizer {
     /// optimizer then does not use the fix and does not count it in
     /// [`RoutePoint::index`]. Two fixes can have the same time.
     pub fn push(&mut self, fix: Fix) -> Result<(), FixOutOfOrder> {
-        if let Some(previous) = self.free.fixes().last()
+        if let Some(previous) = self.fixes.last()
             && fix.time() < previous.time()
         {
             return Err(FixOutOfOrder {
@@ -166,6 +168,7 @@ impl ContestOptimizer {
                 previous: previous.time(),
             });
         }
+        self.fixes.push(fix);
         self.closed.push(fix);
         self.free.push(fix);
         if let Some(speed) = &mut self.speed {
@@ -282,7 +285,7 @@ impl ContestOptimizer {
     }
 
     fn out_and_return(&self) -> Option<OutAndReturn> {
-        if self.free.fixes().is_empty() {
+        if self.fixes.is_empty() {
             return None;
         }
         let (distance, indices) = self.closed.out_and_return();
@@ -296,7 +299,7 @@ impl ContestOptimizer {
     }
 
     fn olc_distance(&self) -> Option<Line> {
-        let has_fixes = !self.free.fixes().is_empty();
+        let has_fixes = !self.fixes.is_empty();
         has_fixes.then(|| self.line(self.free.olc_distance()))
     }
 
@@ -310,12 +313,12 @@ impl ContestOptimizer {
     }
 
     fn point(&self, index: usize) -> RoutePoint {
-        let fix = self.free.fixes()[index];
+        let fix = self.fixes[index];
         RoutePoint { index, fix }
     }
 
     fn route(&self, (distance, indices): (f64, impl Iterator<Item = usize>)) -> Option<Route> {
-        if self.free.fixes().is_empty() {
+        if self.fixes.is_empty() {
             return None;
         }
         let mut points: Vec<_> = indices.map(|index| self.point(index)).collect();

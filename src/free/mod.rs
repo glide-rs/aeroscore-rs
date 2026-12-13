@@ -320,10 +320,6 @@ impl FreeDistance {
         }
     }
 
-    pub fn fixes(&self) -> &[Fix] {
-        self.trace.fixes()
-    }
-
     /// Adds the next fix.
     ///
     /// [`Self::step()`] does the searches.
