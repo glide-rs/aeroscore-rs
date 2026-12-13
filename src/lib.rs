@@ -20,7 +20,8 @@ mod testing;
 
 pub use fix::{Fix, InvalidCoordinates};
 pub use optimizer::{
-    ContestOptimizer, Line, OutAndReturn, Route, RoutePoint, Routes, Solution, Triangle,
+    ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
+    Triangle,
 };
 pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, WeGlideScore};
 

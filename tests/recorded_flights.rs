@@ -211,7 +211,7 @@ fn complete_flights() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
         for fix in fixes(path) {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
         }
         let routes = solve(&mut optimizer);
         assert_distances(path, &routes);
@@ -226,7 +226,7 @@ fn flights_in_progress() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
         for fix in fixes(path) {
-            optimizer.push(fix);
+            optimizer.push(fix).unwrap();
             optimizer.solve();
         }
         assert_distances(path, &solve(&mut optimizer));
@@ -287,7 +287,7 @@ fn weglide_distances() {
         for fix in fixes(&path.with_extension("igc.gz")) {
             let is_jump = last.is_some_and(|last| is_gps_jump(&last, &fix));
             if section.contains(&fix.time().into()) && !is_jump {
-                optimizer.push(fix);
+                optimizer.push(fix).unwrap();
                 last = Some(fix);
             }
         }

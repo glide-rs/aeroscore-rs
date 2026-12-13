@@ -57,7 +57,7 @@ fn glide(n: usize) -> Vec<Fix> {
 fn from_scratch(fixes: &[Fix]) -> Routes {
     let mut optimizer = ContestOptimizer::new();
     for &fix in fixes {
-        optimizer.push(fix);
+        optimizer.push(fix).unwrap();
     }
     optimizer.solve()
 }
@@ -65,7 +65,7 @@ fn from_scratch(fixes: &[Fix]) -> Routes {
 fn one_fix_at_a_time(fixes: &[Fix]) -> Routes {
     let mut optimizer = ContestOptimizer::new();
     for &fix in fixes {
-        optimizer.push(fix);
+        optimizer.push(fix).unwrap();
         optimizer.solve();
     }
     optimizer.solve()
