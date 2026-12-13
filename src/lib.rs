@@ -1,7 +1,8 @@
 //! Algorithms for glider pilots.
 //!
 //! [`ContestOptimizer`] finds the best free distance routes, the largest FAI
-//! triangle, and the best out-and-return of a flight for online contests.
+//! triangle, the best out-and-return, and the longest straight lines of a flight
+//! for online contests.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -17,7 +18,7 @@ mod testing;
 
 pub use fix::{Fix, InvalidCoordinates};
 pub use optimizer::{
-    ContestOptimizer, OutAndReturn, Route, RoutePoint, Routes, Solution, Triangle,
+    ContestOptimizer, Line, OutAndReturn, Route, RoutePoint, Routes, Solution, Triangle,
 };
 
 #[cfg(doctest)]

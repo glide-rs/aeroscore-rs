@@ -4,8 +4,8 @@ use crate::free::{FreeDistance, Turnpoints};
 
 /// Finds the best contest routes of a flight while it is in progress.
 ///
-/// These are the best free distance routes, the largest FAI triangle, and the
-/// best out-and-return.
+/// These are the best free distance routes, the largest FAI triangle, the best
+/// out-and-return, the straight line, and the OLC Distance.
 ///
 /// Add each new fix with [`push()`](Self::push), in time order. The optimizer
 /// keeps its results between calls. A calculation after each fix usually needs
@@ -21,7 +21,7 @@ use crate::free::{FreeDistance, Turnpoints};
 /// - A route has a start, turnpoints, and a finish. They are recorded fixes in
 ///   time order.
 /// - **1000 m rule:** The altitude of the start must be lower than the altitude
-///   of the finish plus 1000 m.
+///   of the finish plus 1000 m. It does not apply to the [lines](#lines).
 /// - Distances are geodesics on the WGS84 ellipsoid. A geodesic is the shortest
 ///   line on its surface.
 ///
@@ -53,12 +53,20 @@ use crate::free::{FreeDistance, Turnpoints};
 /// any of these routes. Their distances can also differ by up to 2 km, and the
 /// result can depend on when the calculations occur.
 ///
+/// ## Lines
+///
+/// A [`Line`] has no turnpoints. Its start and its finish can have any
+/// altitude.
+///
+/// - **Straight line:** The longest line between any two fixes.
+/// - **OLC Distance:** The longest line from the first fix of the flight.
+///
 /// # Accuracy, time, and memory
 ///
 /// The free distances and the perimeter of the triangle in a
 /// [final](Solution::Final) result are within 1 m of the greatest possible
-/// values. The same applies to the leg from the start to the turnpoint of the
-/// out-and-return.
+/// values. The same applies to the two lines, and to the leg from the start to
+/// the turnpoint of the out-and-return.
 ///
 /// A contest server can give a different result, for example if it uses another
 /// altitude source or selects the route in a flat projection. WeGlide can give
@@ -195,6 +203,8 @@ impl ContestOptimizer {
             free_3_turnpoints: self.route(Turnpoints::Three),
             triangle: self.triangle(),
             out_and_return: self.out_and_return(),
+            straight_line: self.free.straight_line().map(|line| self.line(line)),
+            olc_distance: self.olc_distance(),
         }
     }
 
@@ -221,6 +231,20 @@ impl ContestOptimizer {
             turnpoint,
             finish,
         })
+    }
+
+    fn olc_distance(&self) -> Option<Line> {
+        let has_fixes = !self.free.fixes().is_empty();
+        has_fixes.then(|| self.line(self.free.olc_distance()))
+    }
+
+    fn line(&self, (distance, indices): (f64, [usize; 2])) -> Line {
+        let [start, finish] = indices.map(|index| self.point(index));
+        Line {
+            distance,
+            start,
+            finish,
+        }
     }
 
     fn point(&self, index: usize) -> RoutePoint {
@@ -258,6 +282,8 @@ pub enum Solution {
 }
 
 /// The best routes of a flight.
+///
+/// [`ContestOptimizer`] describes the rules for each one.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Routes {
@@ -280,6 +306,15 @@ pub struct Routes {
     ///
     /// `None` only if the flight has no fixes.
     pub out_and_return: Option<OutAndReturn>,
+    /// The longest line between any two fixes.
+    ///
+    /// `None` if the flight has fewer than two fixes, or if an
+    /// [interim](Solution::Interim) result does not have a line yet.
+    pub straight_line: Option<Line>,
+    /// The longest line from the first fix to any fix, as in the OLC Distance.
+    ///
+    /// `None` only if the flight has no fixes.
+    pub olc_distance: Option<Line>,
 }
 
 /// A free distance route that obeys the [rules](ContestOptimizer#rules) of
@@ -379,6 +414,36 @@ impl OutAndReturn {
     }
 }
 
+/// A route without turnpoints, as described for the
+/// [lines](ContestOptimizer#lines) of [`ContestOptimizer`].
+///
+/// The 1000 m rule does not apply to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    distance: f64,
+    start: RoutePoint,
+    finish: RoutePoint,
+}
+
+impl Line {
+    /// Returns the distance between the start and the finish in meters.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Returns the start.
+    pub fn start(&self) -> RoutePoint {
+        self.start
+    }
+
+    /// Returns the finish.
+    ///
+    /// It is the same fix as the start only if the OLC Distance is 0.
+    pub fn finish(&self) -> RoutePoint {
+        self.finish
+    }
+}
+
 /// A start, turnpoint, or finish of a route.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoutePoint {
@@ -402,6 +467,11 @@ mod tests {
         route.points().iter().map(|point| point.index).collect()
     }
 
+    /// Returns the indices of the start and the finish.
+    fn ends(line: &Line) -> [usize; 2] {
+        [line.start(), line.finish()].map(|point| point.index)
+    }
+
     #[test]
     fn no_fixes() {
         let routes = ContestOptimizer::new().solve();
@@ -409,6 +479,8 @@ mod tests {
         assert_none!(routes.free_3_turnpoints);
         assert_none!(routes.triangle);
         assert_none!(routes.out_and_return);
+        assert_none!(routes.straight_line);
+        assert_none!(routes.olc_distance);
     }
 
     #[test]
@@ -426,6 +498,51 @@ mod tests {
         assert_eq!(route.distance(), 0.);
         let points = [route.start(), route.turnpoint(), route.finish()];
         assert_eq!(points.map(|point| point.index), [0; 3]);
+        assert_none!(routes.straight_line);
+        let line = assert_some!(routes.olc_distance);
+        assert_eq!(line.distance(), 0.);
+        assert_eq!(ends(&line), [0, 0]);
+    }
+
+    #[test]
+    fn lines_between_fixes_at_one_place() {
+        let mut optimizer = ContestOptimizer::new();
+        for _ in 0..3 {
+            optimizer.push(fix(50., 6., 200));
+        }
+        let routes = optimizer.solve();
+        let line = assert_some!(routes.straight_line);
+        assert_eq!(line.distance(), 0.);
+        assert_eq!(ends(&line), [0, 1]);
+        assert_eq!(assert_some!(routes.olc_distance).distance(), 0.);
+    }
+
+    /// The 1000 m rule does not permit these lines as free distance routes.
+    #[test]
+    fn lines_with_any_altitudes() {
+        let fixes = [
+            fix(0., 179., 500),
+            fix(0., 178., i32::MAX),
+            fix(0., -179., i32::MIN),
+            fix(0., 179.5, 500),
+        ];
+        let mut optimizer = ContestOptimizer::new();
+        for fix in fixes {
+            optimizer.push(fix);
+        }
+        let routes = optimizer.solve();
+
+        let lines = [
+            (routes.straight_line, [1, 2], 333_958.472),
+            (routes.olc_distance, [0, 2], 222_638.982),
+        ];
+        for (line, expected, distance) in lines {
+            let line = assert_some!(line);
+            assert_eq!(ends(&line), expected);
+            let points = [line.start(), line.finish()];
+            assert_eq!(points.map(|point| point.fix), expected.map(|i| fixes[i]));
+            assert_le!((line.distance() - distance).abs(), 0.001);
+        }
     }
 
     #[test]
@@ -495,6 +612,8 @@ mod tests {
             panic!("the calculation did not start");
         };
         assert_eq!(assert_some!(routes.free_5_turnpoints).distance(), 0.);
+        assert_none!(routes.straight_line);
+        assert_eq!(assert_some!(routes.olc_distance).distance(), 0.);
 
         let mut calls = 0;
         let solution = loop {

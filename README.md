@@ -5,10 +5,10 @@ aeroscore
 
 Algorithms for Glider Pilots
 
-`aeroscore` finds the best free distance routes, the largest FAI triangle, and
-the best out-and-return of a glider flight for online contests such as WeGlide
-and OLC. It works during the flight: add one GPS fix at a time, and get the
-current best routes after each fix.
+`aeroscore` finds the best free distance routes, the largest FAI triangle, the
+best out-and-return, and the longest straight lines of a glider flight for
+online contests such as WeGlide and OLC. It works during the flight: add one GPS
+fix at a time, and get the current best routes after each fix.
 
 
 Features
@@ -18,9 +18,11 @@ Features
   at most 3 turnpoints (DMSt)
 - The largest FAI triangle and the best out-and-return, with at most 1 km between
   the start and the finish
+- The longest straight line between any two fixes, and the longest one from the
+  first fix (OLC Distance)
 - Distances on the WGS84 ellipsoid, with an accuracy of 1 m
 - The 1000 m rule: the start altitude is lower than the finish altitude plus
-  1000 m
+  1000 m (not for the straight lines)
 - Calculations that can be interrupted and continued
 
 A contest server can give a different result, for example if it uses another
