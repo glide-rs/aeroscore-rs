@@ -12,7 +12,9 @@
 //! unchanged. The comments (`L`) and the signature (`G`) are removed. Many
 //! loggers write personal data into comments, also in an encoded form.
 
-use aeroscore::{ContestOptimizer, Fix, OutAndReturn, Route, RoutePoint, Triangle};
+use aeroscore::{
+    ContestOptimizer, Fix, Line as RouteLine, OutAndReturn, Route, RoutePoint, Triangle,
+};
 use claims::assert_le;
 use common::{fixes, lines};
 use igcfile::{HValue, Line, Record};
@@ -70,6 +72,28 @@ const CLOSED_DISTANCES: [(&str, [f64; 2]); 15] = [
     ("gps-jump-6277km", [268_861.670, 6_097_432.061]),
 ];
 
+/// The name of each flight, and the distances in meters of its straight line and
+/// of its OLC Distance.
+///
+/// These distances also come from a different algorithm.
+const LINE_DISTANCES: [(&str, [f64; 2]); 15] = [
+    ("local-40km", [11_954.789, 10_924.474]),
+    ("wave-210km", [53_525.664, 29_150.677]),
+    ("mountains-407km", [146_156.584, 117_437.303]),
+    ("no-pressure-altitude-440km", [98_359.281, 67_437.875]),
+    ("landout-512km", [91_608.420, 80_039.678]),
+    ("slow-logger-528km", [188_676.887, 173_861.583]),
+    ("altitude-rule-592km", [194_070.766, 156_496.503]),
+    ("altitude-rule-709km", [188_433.960, 138_164.483]),
+    ("triangle-776km", [305_015.904, 304_406.976]),
+    ("thermals-1023km", [428_605.799, 417_247.069]),
+    ("wave-1189km", [951_668.035, 856_398.296]),
+    ("altitude-rule-1605km", [1_309_798.570, 1_291_057.395]),
+    ("gps-jump-1632km", [635_325.522, 496_473.359]),
+    ("wave-2885km", [615_112.186, 455_475.144]),
+    ("gps-jump-6277km", [3_092_620.222, 3_048_716.030]),
+];
+
 /// The largest permitted difference in meters.
 ///
 /// Each of the two algorithms can lose approximately 5 mm.
@@ -84,6 +108,8 @@ struct BestRoutes {
     free: [Route; 2],
     triangle: Triangle,
     out_and_return: OutAndReturn,
+    straight_line: RouteLine,
+    olc_distance: RouteLine,
 }
 
 fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
@@ -92,6 +118,8 @@ fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
         free: [routes.free_5_turnpoints, routes.free_3_turnpoints].map(Option::unwrap),
         triangle: routes.triangle.unwrap(),
         out_and_return: routes.out_and_return.unwrap(),
+        straight_line: routes.straight_line.unwrap(),
+        olc_distance: routes.olc_distance.unwrap(),
     }
 }
 
@@ -110,6 +138,13 @@ fn assert_distances(path: &Path, routes: &BestRoutes) {
     assert_le!(difference, TRIANGLE_TOLERANCE, "{name}");
     let difference = (routes.out_and_return.distance() - out_and_return).abs();
     assert_le!(difference, TOLERANCE, "{name}");
+
+    let mut flights = LINE_DISTANCES.iter();
+    let (_, distances) = flights.find(|flight| flight.0 == name).unwrap();
+    let lines = [&routes.straight_line, &routes.olc_distance];
+    for (line, expected) in lines.iter().zip(distances) {
+        assert_le!((line.distance() - expected).abs(), TOLERANCE, "{name}");
+    }
 }
 
 fn describe(routes: &BestRoutes) -> String {
@@ -135,6 +170,13 @@ fn describe(routes: &BestRoutes) -> String {
     let route = &routes.out_and_return;
     let points = [route.start(), route.turnpoint(), route.finish()];
     add_route("out-and-return", route.distance(), &points);
+
+    for (name, line) in [
+        ("straight line", &routes.straight_line),
+        ("OLC Distance", &routes.olc_distance),
+    ] {
+        add_route(name, line.distance(), &[line.start(), line.finish()]);
+    }
     text
 }
 
@@ -188,6 +230,8 @@ struct WeGlide {
     triangle_km: Option<f64>,
     /// The distance of the best out-and-return.
     out_and_return_km: Option<f64>,
+    /// The distance of the longest line between two fixes.
+    straight_line_km: Option<f64>,
 }
 
 /// Returns `true` if a fix is more than one degree away from the last one.
@@ -236,6 +280,11 @@ fn weglide_distances() {
                 "out-and-return",
                 weglide.out_and_return_km,
                 routes.out_and_return.distance(),
+            ),
+            (
+                "straight line",
+                weglide.straight_line_km,
+                routes.straight_line.distance(),
             ),
         ] {
             if let Some(weglide) = weglide {
