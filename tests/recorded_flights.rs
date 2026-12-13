@@ -210,7 +210,7 @@ fn describe(routes: &BestRoutes) -> String {
 fn complete_flights() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
-        for (_, fix) in fixes(path) {
+        for fix in fixes(path) {
             optimizer.push(fix);
         }
         let routes = solve(&mut optimizer);
@@ -225,7 +225,7 @@ fn complete_flights() {
 fn flights_in_progress() {
     glob!("flights/*.igc.gz", |path| {
         let mut optimizer = ContestOptimizer::new();
-        for (_, fix) in fixes(path) {
+        for fix in fixes(path) {
             optimizer.push(fix);
             optimizer.solve();
         }
@@ -281,11 +281,12 @@ fn weglide_distances() {
             return;
         };
 
+        let section = weglide.start.as_second()..weglide.end.as_second();
         let mut optimizer = ContestOptimizer::new();
         let mut last: Option<Fix> = None;
-        for (time, fix) in fixes(&path.with_extension("igc.gz")) {
+        for fix in fixes(&path.with_extension("igc.gz")) {
             let is_jump = last.is_some_and(|last| is_gps_jump(&last, &fix));
-            if (weglide.start..weglide.end).contains(&time) && !is_jump {
+            if section.contains(&fix.time().into()) && !is_jump {
                 optimizer.push(fix);
                 last = Some(fix);
             }

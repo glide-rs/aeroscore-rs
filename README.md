@@ -43,10 +43,10 @@ use aeroscore::{ContestOptimizer, Fix};
 fn main() -> Result<(), aeroscore::InvalidCoordinates> {
     let mut optimizer = ContestOptimizer::new();
 
-    // Latitude and longitude in degrees, altitude in meters
-    optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-    optimizer.push(Fix::new(50.75, 6.92, 1410)?);
-    optimizer.push(Fix::new(50.41, 6.53, 980)?);
+    // Time in seconds, latitude and longitude in degrees, altitude in meters
+    optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?);
+    optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?);
+    optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?);
 
     let routes = optimizer.solve();
     if let Some(route) = &routes.free_5_turnpoints {

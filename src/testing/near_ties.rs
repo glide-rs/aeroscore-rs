@@ -1,4 +1,5 @@
-//! Generated flights with many routes of almost the same length.
+//! Generated flights with many routes of almost the same length, and with one fix
+//! for each second.
 //!
 //! Such flights can need much more time than recorded flights of the same
 //! length.
@@ -14,7 +15,7 @@ pub fn wave(n: usize) -> Vec<Fix> {
             let x = i as f64;
             let altitude = 3800. - x / 3. + 800. * (x / 233.).cos();
             let latitude = 47. + 0.004 * (x / 201.).sin();
-            Fix::new(latitude, 8. + 0.000_4 * x, altitude as i32).unwrap()
+            Fix::new(i as i32, latitude, 8. + 0.000_4 * x, altitude as i32).unwrap()
         })
         .collect()
 }
@@ -28,7 +29,8 @@ pub fn zigzag(n: usize, descent: usize) -> Vec<Fix> {
         .map(|i| {
             let latitude = 48. + 0.000_1 * (i % 2) as f64;
             let altitude = 2700 - descent * i / n;
-            Fix::new(latitude, 8. + 0.000_4 * i as f64, altitude as i32).unwrap()
+            let longitude = 8. + 0.000_4 * i as f64;
+            Fix::new(i as i32, latitude, longitude, altitude as i32).unwrap()
         })
         .collect()
 }

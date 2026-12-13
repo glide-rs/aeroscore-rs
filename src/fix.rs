@@ -6,14 +6,21 @@ use thiserror::Error;
 /// values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fix {
+    time: i32,
     latitude: f64,
     longitude: f64,
     altitude: i32,
 }
 
 impl Fix {
-    /// Creates a fix from WGS84 coordinates in degrees and an altitude in whole
-    /// meters.
+    /// Creates a fix from a time in whole seconds, WGS84 coordinates in degrees,
+    /// and an altitude in whole meters.
+    ///
+    /// The time counts from any moment that is the same for all fixes of a
+    /// flight, for example from the last midnight before the takeoff. It
+    /// continues to increase after the next midnight. Times before this moment
+    /// are negative. A Unix timestamp fits into an [`i32`] only until January
+    /// 2038.
     ///
     /// North and east are positive. The altitude has no effect on distances.
     /// Only the [1000 m rule] uses it. All fixes of a flight must use the same
@@ -26,7 +33,12 @@ impl Fix {
     /// Returns [`InvalidCoordinates`] if the latitude is not between -90 and 90
     /// degrees, if the longitude is not between -180 and 180 degrees, or if one
     /// of them is NaN. The limits are valid values.
-    pub fn new(latitude: f64, longitude: f64, altitude: i32) -> Result<Self, InvalidCoordinates> {
+    pub fn new(
+        time: i32,
+        latitude: f64,
+        longitude: f64,
+        altitude: i32,
+    ) -> Result<Self, InvalidCoordinates> {
         if !(-90. ..=90.).contains(&latitude) || !(-180. ..=180.).contains(&longitude) {
             return Err(InvalidCoordinates {
                 latitude,
@@ -35,10 +47,16 @@ impl Fix {
         }
 
         Ok(Self {
+            time,
             latitude,
             longitude,
             altitude,
         })
+    }
+
+    /// Returns the time in seconds.
+    pub fn time(&self) -> i32 {
+        self.time
     }
 
     /// Returns the WGS84 latitude in degrees, positive in the north.
@@ -73,13 +91,14 @@ mod tests {
 
     #[test]
     fn valid_coordinates() {
-        let fix = assert_ok!(Fix::new(50.8, -6.2, 1200));
+        let fix = assert_ok!(Fix::new(-60, 50.8, -6.2, 1200));
+        assert_eq!(fix.time(), -60);
         assert_eq!(fix.latitude(), 50.8);
         assert_eq!(fix.longitude(), -6.2);
         assert_eq!(fix.altitude(), 1200);
 
-        assert_ok!(Fix::new(90., 180., 0));
-        assert_ok!(Fix::new(-90., -180., 0));
+        assert_ok!(Fix::new(0, 90., 180., 0));
+        assert_ok!(Fix::new(0, -90., -180., 0));
     }
 
     #[test]
@@ -93,10 +112,10 @@ mod tests {
             (0., f64::NAN),
             (f64::INFINITY, 0.),
         ] {
-            assert_err!(Fix::new(latitude, longitude, 0));
+            assert_err!(Fix::new(0, latitude, longitude, 0));
         }
 
-        let message = assert_err!(Fix::new(91.5, 6., 0)).to_string();
+        let message = assert_err!(Fix::new(0, 91.5, 6., 0)).to_string();
         assert_eq!(message, "invalid coordinates: latitude 91.5, longitude 6");
     }
 }

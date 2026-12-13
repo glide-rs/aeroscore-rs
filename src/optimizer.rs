@@ -89,9 +89,9 @@ use crate::free::{FreeDistance, Turnpoints};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut optimizer = ContestOptimizer::new();
-/// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-/// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
-/// optimizer.push(Fix::new(50.41, 6.53, 980)?);
+/// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?);
+/// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?);
+/// optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?);
 ///
 /// let routes = optimizer.solve();
 /// let route = routes.free_5_turnpoints.ok_or("the flight has no fixes")?;
@@ -160,8 +160,8 @@ impl ContestOptimizer {
     ///
     /// # fn main() -> Result<(), aeroscore::InvalidCoordinates> {
     /// let mut optimizer = ContestOptimizer::new();
-    /// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-    /// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?);
+    /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?);
     ///
     /// let deadline = Instant::now() + Duration::from_millis(20);
     /// match optimizer.solve_while(|| Instant::now() < deadline) {
@@ -300,9 +300,9 @@ pub enum Solution {
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut optimizer = ContestOptimizer::new();
-/// optimizer.push(Fix::new(50.82, 6.18, 1250)?);
-/// optimizer.push(Fix::new(50.75, 6.92, 1410)?);
-/// optimizer.push(Fix::new(50.82, 6.18, 980)?);
+/// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?);
+/// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?);
+/// optimizer.push(Fix::new(3600, 50.82, 6.18, 980)?);
 ///
 /// let score = optimizer.solve().weglide().ok_or("the flight has no fixes")?;
 /// assert_eq!(score.points().round(), 127.);

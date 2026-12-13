@@ -5,9 +5,10 @@ pub mod traces;
 
 use crate::Fix;
 
+/// Returns a fix at the time 0.
 #[track_caller]
 pub fn fix(latitude: f64, longitude: f64, altitude: i32) -> Fix {
-    Fix::new(latitude, longitude, altitude).unwrap()
+    Fix::new(0, latitude, longitude, altitude).unwrap()
 }
 
 /// Returns the same longitude in the range from -180 to 180 degrees.
