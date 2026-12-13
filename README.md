@@ -6,9 +6,10 @@ aeroscore
 Algorithms for Glider Pilots
 
 `aeroscore` finds the best free distance routes, the largest FAI triangle, the
-best out-and-return, and the longest straight lines of a glider flight for
-online contests such as WeGlide and OLC. It works during the flight: add one GPS
-fix at a time, and get the current best routes after each fix.
+best out-and-return, the longest straight lines, and the best speed routes of a
+glider flight for online contests such as WeGlide and OLC. It works during the
+flight: add one GPS fix at a time, and get the current best routes after each
+fix.
 
 
 Features
@@ -20,18 +21,21 @@ Features
   the start and the finish
 - The longest straight line between any two fixes, and the longest one from the
   first fix (OLC Distance)
-- Raw points for WeGlide Free, DMSt flights without a declared task, and OLC
-  Plus
+- The best speed route of at most two hours with at most 2 turnpoints (WeGlide
+  Speed, DMSt) and with at most 3 turnpoints (Speed-OLC)
+- Raw points for WeGlide Free, DMSt flights without a declared task, OLC Plus,
+  WeGlide Speed, the DMSt speed score, and Speed-OLC
 - Distances on the WGS84 ellipsoid, with an accuracy of 1 m
 - The 1000 m rule: the start altitude is lower than the finish altitude plus
-  1000 m (not for the straight lines)
+  1000 m (not for the straight lines). For the speed routes, the finish is not
+  lower than the start.
 - Calculations that can be interrupted and continued
 
 A contest server can give a different result, for example if it uses another
 altitude source or selects the route in a flat projection.
 
-The points do not include the handicap of the aircraft. Speed scores and
-declared tasks are not supported.
+The points do not include the handicap of the aircraft. Declared tasks and the
+OLC League are not supported.
 
 
 Usage
@@ -61,6 +65,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(score) = routes.weglide() {
         println!("WeGlide Free: {:.2} points", score.points());
     }
+    if let Some(score) = routes.weglide_speed() {
+        println!("WeGlide Speed: {:.2} points", score.points());
+    }
 
     Ok(())
 }
@@ -73,7 +80,7 @@ calculation time.
 Performance
 ------------------------------------------------------------------------------
 
-Recorded flights with 28,000 to 44,000 fixes need 0.7 to 1.9 seconds on an Apple
+Recorded flights with 28,000 to 44,000 fixes need 0.4 to 2.9 seconds on an Apple
 M2 Pro. These flights are 8 to 12 hours long, with one fix for each second.
 During a flight, the calculation after a new fix usually needs less than 0.1 ms.
 The slowest measured one needed 162 ms.
@@ -82,8 +89,14 @@ The triangle and the out-and-return add at most 0.06 seconds for a recorded
 flight with up to 54,000 fixes. With a calculation after each fix, they add at
 most 0.8 seconds in total and 11 ms for one fix.
 
+The speed routes add at most 0.9 seconds for a recorded flight. With a
+calculation after each fix, they add at most 11 seconds in total and 8 ms for one
+fix. `ContestOptimizer::without_speed()` does not look for them.
+
 The calculation time has no fixed limit. Long generated flights with many routes
-of almost the same distance can need minutes.
+of almost the same distance can need minutes. The worst case for the speed routes
+is a straight line with GPS noise. After two hours, each fix can need more than
+100 ms, so a calculation for a line of 15 hours can need an hour.
 
 
 License
