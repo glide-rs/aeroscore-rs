@@ -73,6 +73,7 @@ impl Trace {
         self.track.push(track);
     }
 
+    #[cfg(test)]
     pub fn fixes(&self) -> &[Fix] {
         &self.fixes
     }

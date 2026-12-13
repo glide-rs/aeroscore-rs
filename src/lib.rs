@@ -2,8 +2,8 @@
 //!
 //! [`ContestOptimizer`] finds the best free distance routes, the largest FAI
 //! triangle, the best out-and-return, the longest straight lines, and the best
-//! speed routes of a flight for online contests. [`Routes`] combines them into
-//! the scores of these contests.
+//! speed routes of a flight for online contests. A [`RouteSet`] selects some of
+//! them. [`Routes`] combines them into the scores of these contests.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -14,6 +14,7 @@ mod free;
 mod geodesic;
 mod optimizer;
 mod path;
+mod route_set;
 mod rules;
 mod scores;
 mod span;
@@ -26,6 +27,7 @@ pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
     Triangle,
 };
+pub use route_set::RouteSet;
 pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, SpeedScore, WeGlideScore};
 
 #[cfg(doctest)]

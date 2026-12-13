@@ -257,7 +257,7 @@ fn describe(routes: &BestRoutes) -> String {
 #[test]
 fn complete_flights() {
     glob!("flights/*.igc.gz", |path| {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in fixes(path) {
             optimizer.push(fix).unwrap();
         }
@@ -272,7 +272,7 @@ fn complete_flights() {
 #[ignore = "slow, runs in a separate CI job"]
 fn flights_in_progress() {
     glob!("flights/*.igc.gz", |path| {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in fixes(path) {
             optimizer.push(fix).unwrap();
             optimizer.solve();
@@ -332,7 +332,7 @@ fn weglide_distances() {
         };
 
         let section = weglide.start.as_second()..weglide.end.as_second();
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         let mut last: Option<Fix> = None;
         for fix in fixes(&path.with_extension("igc.gz")) {
             let is_jump = last.is_some_and(|last| is_gps_jump(&last, &fix));

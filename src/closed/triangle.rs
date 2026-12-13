@@ -2,6 +2,7 @@
 
 use super::tree::{Node, NodeId};
 use super::{Candidate, ClosedRoutes, Stage, Window};
+use crate::RouteSet;
 
 /// The possible gain in meters that the search ignores.
 ///
@@ -108,11 +109,17 @@ fn max([a, b, c]: [f64; 3]) -> f64 {
 impl ClosedRoutes {
     /// Starts the search for triangles in a new window that are not in the
     /// settled part of it.
+    ///
+    /// Also updates the [center](super::tree::Tree#center). The search for an
+    /// out-and-return uses it too, so this occurs for each selection.
     pub(super) fn search_triangles(&mut self, window: Window, settled: Window) {
         let new_fixes = window.len() - settled.len();
         self.use_radius = self.perimeter < MIN_REMOTE_PERIMETER;
         if self.use_radius && self.needs_new_center(new_fixes) {
             self.move_center(window);
+        }
+        if !self.selected.contains(RouteSet::TRIANGLE) {
+            return;
         }
 
         let root = self.tree.root();

@@ -1,14 +1,15 @@
-use crate::Fix;
 use crate::closed::ClosedRoutes;
 use crate::free::{FreeDistance, Turnpoints};
 use crate::speed::{self, SpeedRoutes};
+use crate::{Fix, RouteSet};
 use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
 ///
 /// These are the best free distance routes, the largest FAI triangle, the best
 /// out-and-return, the straight line, the OLC Distance, and the best speed
-/// routes.
+/// routes. A [`RouteSet`] selects the ones that the caller needs. Fewer routes
+/// usually need less time.
 ///
 /// Add each new fix with [`push()`](Self::push), in time order. The optimizer
 /// keeps its results between calls. A calculation after each fix usually needs
@@ -99,10 +100,10 @@ use thiserror::Error;
 /// # Examples
 ///
 /// ```
-/// use aeroscore::{ContestOptimizer, Fix};
+/// use aeroscore::{ContestOptimizer, Fix, RouteSet};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut optimizer = ContestOptimizer::new();
+/// let mut optimizer = ContestOptimizer::new(RouteSet::FREE_5_TURNPOINTS);
 /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
 /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
 /// optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?)?;
@@ -115,33 +116,58 @@ use thiserror::Error;
 /// # }
 /// ```
 pub struct ContestOptimizer {
-    closed: ClosedRoutes,
-    free: FreeDistance,
+    selected: RouteSet,
+    fixes: Vec<Fix>,
+    // Each search is `None` if the caller did not select any of its routes.
+    closed: Option<ClosedRoutes>,
+    free: Option<FreeDistance>,
     speed: Option<SpeedRoutes>,
     /// `true` if the last step was a part of the search for the speed routes.
     was_speed_step: bool,
 }
 
 impl ContestOptimizer {
-    /// Creates an optimizer for a flight without fixes.
-    pub fn new() -> Self {
+    /// Creates an optimizer that looks only for the given routes.
+    ///
+    /// The selection cannot change later. All other routes are always `None` in
+    /// the [results](Routes), and so is each score that needs one of them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use aeroscore::{ContestOptimizer, Fix, RouteSet};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE | RouteSet::DMST_FREE);
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    ///
+    /// let routes = optimizer.solve();
+    /// assert!(routes.weglide().is_some());
+    /// assert!(routes.dmst_free().is_some());
+    /// assert!(routes.olc_plus().is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn new(routes: RouteSet) -> Self {
+        let closed = RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN;
+        let speed = RouteSet::SPEED_2_TURNPOINTS | RouteSet::SPEED_3_TURNPOINTS;
+        let free = RouteSet::FREE_5_TURNPOINTS
+            | RouteSet::FREE_3_TURNPOINTS
+            | RouteSet::STRAIGHT_LINE
+            | RouteSet::OLC_DISTANCE;
         Self {
-            speed: Some(SpeedRoutes::new()),
-            ..Self::without_speed()
+            selected: routes,
+            fixes: Vec::new(),
+            closed: routes.intersects(closed).then(|| ClosedRoutes::new(routes)),
+            free: routes.intersects(free).then(|| FreeDistance::new(routes)),
+            speed: routes.intersects(speed).then(|| SpeedRoutes::new(routes)),
+            was_speed_step: false,
         }
     }
 
-    /// Creates an optimizer that does not look for the speed routes.
-    ///
-    /// It needs less time and memory. [`Routes::speed_2_turnpoints`] and
-    /// [`Routes::speed_3_turnpoints`] are always `None`.
-    pub fn without_speed() -> Self {
-        Self {
-            closed: ClosedRoutes::new(),
-            free: FreeDistance::new(),
-            speed: None,
-            was_speed_step: false,
-        }
+    /// Creates an optimizer that looks for [all routes](RouteSet::ALL).
+    pub fn all() -> Self {
+        Self::new(RouteSet::ALL)
     }
 
     /// Adds the next fix of the flight.
@@ -158,7 +184,7 @@ impl ContestOptimizer {
     /// optimizer then does not use the fix and does not count it in
     /// [`RoutePoint::index`]. Two fixes can have the same time.
     pub fn push(&mut self, fix: Fix) -> Result<(), FixOutOfOrder> {
-        if let Some(previous) = self.free.fixes().last()
+        if let Some(previous) = self.fixes.last()
             && fix.time() < previous.time()
         {
             return Err(FixOutOfOrder {
@@ -166,8 +192,13 @@ impl ContestOptimizer {
                 previous: previous.time(),
             });
         }
-        self.closed.push(fix);
-        self.free.push(fix);
+        self.fixes.push(fix);
+        if let Some(closed) = &mut self.closed {
+            closed.push(fix);
+        }
+        if let Some(free) = &mut self.free {
+            free.push(fix);
+        }
         if let Some(speed) = &mut self.speed {
             speed.push(fix);
         }
@@ -207,7 +238,7 @@ impl ContestOptimizer {
     /// use std::time::{Duration, Instant};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut optimizer = ContestOptimizer::new();
+    /// let mut optimizer = ContestOptimizer::all();
     /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
     /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
     ///
@@ -230,8 +261,9 @@ impl ContestOptimizer {
     }
 
     fn is_final(&self) -> bool {
-        let is_speed_final = self.speed.as_ref().is_none_or(SpeedRoutes::is_final);
-        self.closed.is_final() && self.free.is_final() && is_speed_final
+        self.closed.as_ref().is_none_or(ClosedRoutes::is_final)
+            && self.free.as_ref().is_none_or(FreeDistance::is_final)
+            && self.speed.as_ref().is_none_or(SpeedRoutes::is_final)
     }
 
     /// Does one small part of the calculation.
@@ -240,38 +272,60 @@ impl ContestOptimizer {
     /// come first. The other two searches take turns, because each one can need
     /// minutes on some flights.
     fn step(&mut self) {
-        if !self.closed.is_final() {
-            self.closed.step();
+        if let Some(closed) = &mut self.closed
+            && !closed.is_final()
+        {
+            closed.step();
             return;
         }
-        let is_speed_turn = !self.was_speed_step || self.free.is_final();
+        let free = self.free.as_mut().filter(|free| !free.is_final());
+        let speed = self.speed.as_mut().filter(|speed| !speed.is_final());
+        let is_speed_turn = !self.was_speed_step || free.is_none();
         self.was_speed_step = false;
-        match &mut self.speed {
-            Some(speed) if is_speed_turn && !speed.is_final() => {
+        match (free, speed) {
+            (_, Some(speed)) if is_speed_turn => {
                 speed.step();
                 self.was_speed_step = true;
             }
-            _ => self.free.step(),
+            (Some(free), _) => free.step(),
+            (None, _) => {}
         }
     }
 
     fn routes(&self) -> Routes {
-        let free = |turnpoints| self.route(self.free.longest(turnpoints));
-        let speed = |turnpoints| self.route(self.speed.as_ref()?.longest(turnpoints));
         Routes {
-            free_5_turnpoints: free(Turnpoints::Five),
-            free_3_turnpoints: free(Turnpoints::Three),
+            selected: self.selected,
+            free_5_turnpoints: self.free_distance(Turnpoints::Five),
+            free_3_turnpoints: self.free_distance(Turnpoints::Three),
             triangle: self.triangle(),
             out_and_return: self.out_and_return(),
-            straight_line: self.free.straight_line().map(|line| self.line(line)),
+            straight_line: self.straight_line(),
             olc_distance: self.olc_distance(),
-            speed_2_turnpoints: speed(speed::Turnpoints::Two),
-            speed_3_turnpoints: speed(speed::Turnpoints::Three),
+            speed_2_turnpoints: self.speed_route(speed::Turnpoints::Two),
+            speed_3_turnpoints: self.speed_route(speed::Turnpoints::Three),
         }
     }
 
+    /// Returns a search if the caller selected the route and if there is at
+    /// least one fix.
+    fn search<'a, T>(&self, search: &'a Option<T>, route: RouteSet) -> Option<&'a T> {
+        let has_route = self.selected.contains(route) && !self.fixes.is_empty();
+        search.as_ref().filter(|_| has_route)
+    }
+
+    fn free_distance(&self, turnpoints: Turnpoints) -> Option<Route> {
+        let search = self.search(&self.free, turnpoints.route())?;
+        Some(self.route(search.longest(turnpoints)))
+    }
+
+    fn speed_route(&self, turnpoints: speed::Turnpoints) -> Option<Route> {
+        let search = self.search(&self.speed, turnpoints.route())?;
+        Some(self.route(search.longest(turnpoints)))
+    }
+
     fn triangle(&self) -> Option<Triangle> {
-        let (distance, indices) = self.closed.triangle()?;
+        let search = self.search(&self.closed, RouteSet::TRIANGLE)?;
+        let (distance, indices) = search.triangle()?;
         let [start, a, b, c, finish] = indices.map(|index| self.point(index));
         Some(Triangle {
             distance,
@@ -282,10 +336,8 @@ impl ContestOptimizer {
     }
 
     fn out_and_return(&self) -> Option<OutAndReturn> {
-        if self.free.fixes().is_empty() {
-            return None;
-        }
-        let (distance, indices) = self.closed.out_and_return();
+        let search = self.search(&self.closed, RouteSet::OUT_AND_RETURN)?;
+        let (distance, indices) = search.out_and_return();
         let [start, turnpoint, finish] = indices.map(|index| self.point(index));
         Some(OutAndReturn {
             distance,
@@ -295,9 +347,14 @@ impl ContestOptimizer {
         })
     }
 
+    fn straight_line(&self) -> Option<Line> {
+        let search = self.search(&self.free, RouteSet::STRAIGHT_LINE)?;
+        search.straight_line().map(|line| self.line(line))
+    }
+
     fn olc_distance(&self) -> Option<Line> {
-        let has_fixes = !self.free.fixes().is_empty();
-        has_fixes.then(|| self.line(self.free.olc_distance()))
+        let search = self.search(&self.free, RouteSet::OLC_DISTANCE)?;
+        Some(self.line(search.olc_distance()))
     }
 
     fn line(&self, (distance, indices): (f64, [usize; 2])) -> Line {
@@ -310,23 +367,14 @@ impl ContestOptimizer {
     }
 
     fn point(&self, index: usize) -> RoutePoint {
-        let fix = self.free.fixes()[index];
+        let fix = self.fixes[index];
         RoutePoint { index, fix }
     }
 
-    fn route(&self, (distance, indices): (f64, impl Iterator<Item = usize>)) -> Option<Route> {
-        if self.free.fixes().is_empty() {
-            return None;
-        }
+    fn route(&self, (distance, indices): (f64, impl Iterator<Item = usize>)) -> Route {
         let mut points: Vec<_> = indices.map(|index| self.point(index)).collect();
         points.dedup_by_key(|point| point.index);
-        Some(Route { distance, points })
-    }
-}
-
-impl Default for ContestOptimizer {
-    fn default() -> Self {
-        Self::new()
+        Route { distance, points }
     }
 }
 
@@ -353,7 +401,9 @@ pub enum Solution {
 
 /// The best routes of a flight.
 ///
-/// [`ContestOptimizer`] describes the rules for each one.
+/// [`ContestOptimizer`] describes the rules for each one. A route is `None` if
+/// the caller did not [select](Self::selected()) it. The fields describe the
+/// other reasons.
 ///
 /// # Scores
 ///
@@ -365,14 +415,17 @@ pub enum Solution {
 /// not rounded, and they do not include the handicap of the aircraft or a
 /// minimum score.
 ///
+/// A score is `None` if the caller did not select all routes that it needs.
+/// [`RouteSet`] has a constant with these routes for each score.
+///
 /// For a flight with several sections without engine use, compare the points of
 /// the sections for each score.
 ///
 /// ```
-/// use aeroscore::{AreaBonus, ContestOptimizer, Fix};
+/// use aeroscore::{AreaBonus, ContestOptimizer, Fix, RouteSet};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut optimizer = ContestOptimizer::new();
+/// let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE);
 /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
 /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
 /// optimizer.push(Fix::new(3600, 50.82, 6.18, 980)?)?;
@@ -386,15 +439,16 @@ pub enum Solution {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Routes {
+    selected: RouteSet,
     /// The best route with at most 5 turnpoints between the start and the
     /// finish, as in WeGlide Free and OLC Classic.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes.
     pub free_5_turnpoints: Option<Route>,
     /// The best route with at most 3 turnpoints between the start and the
     /// finish, as in the DMSt.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes.
     pub free_3_turnpoints: Option<Route>,
     /// The largest FAI triangle.
     ///
@@ -403,7 +457,7 @@ pub struct Routes {
     pub triangle: Option<Triangle>,
     /// The best out-and-return.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes.
     pub out_and_return: Option<OutAndReturn>,
     /// The longest line between any two fixes.
     ///
@@ -412,20 +466,27 @@ pub struct Routes {
     pub straight_line: Option<Line>,
     /// The longest line from the first fix to any fix, as in the OLC Distance.
     ///
-    /// `None` only if the flight has no fixes.
+    /// `None` if the flight has no fixes.
     pub olc_distance: Option<Line>,
     /// The best speed route with at most 2 turnpoints between the start and the
     /// finish, as in WeGlide Speed and in the DMSt speed score.
     ///
-    /// `None` only if the flight has no fixes, or if the optimizer is
-    /// [without speed routes](ContestOptimizer::without_speed()).
+    /// `None` if the flight has no fixes.
     pub speed_2_turnpoints: Option<Route>,
     /// The best speed route with at most 3 turnpoints between the start and the
     /// finish, as in Speed-OLC.
     ///
-    /// `None` only if the flight has no fixes, or if the optimizer is
-    /// [without speed routes](ContestOptimizer::without_speed()).
+    /// `None` if the flight has no fixes.
     pub speed_3_turnpoints: Option<Route>,
+}
+
+impl Routes {
+    /// Returns the routes that the optimizer looked for.
+    ///
+    /// All other routes are `None`.
+    pub fn selected(&self) -> RouteSet {
+        self.selected
+    }
 }
 
 /// A free distance route or a [speed route](ContestOptimizer#speed-routes) that
@@ -573,7 +634,8 @@ mod tests {
     use crate::testing::oracle::Oracle;
     use crate::testing::{Rng, fix, near_ties, traces};
     use claims::{
-        assert_err, assert_ge, assert_le, assert_matches, assert_none, assert_ok, assert_some,
+        assert_err, assert_ge, assert_le, assert_lt, assert_matches, assert_none, assert_ok,
+        assert_some,
     };
 
     fn indices(route: &Route) -> Vec<usize> {
@@ -585,9 +647,65 @@ mod tests {
         [line.start(), line.finish()].map(|point| point.index)
     }
 
+    /// Returns all sets of routes.
+    fn selections() -> Vec<RouteSet> {
+        RouteSet::NAMES
+            .iter()
+            .fold(vec![RouteSet::EMPTY], |sets, &(route, _)| {
+                let larger: Vec<_> = sets.iter().map(|&set| set | route).collect();
+                [sets, larger].concat()
+            })
+    }
+
+    /// Adds the fixes in three parts, with a calculation after each one.
+    fn solve(selected: RouteSet, fixes: &[Fix]) -> Routes {
+        let mut optimizer = ContestOptimizer::new(selected);
+        for part in fixes.chunks(fixes.len().div_ceil(3)) {
+            for &fix in part {
+                optimizer.push(fix).unwrap();
+            }
+            optimizer.solve();
+        }
+        optimizer.solve()
+    }
+
+    /// Checks that a result has only the selected routes, and that they are as
+    /// good as the ones of an optimizer for all routes.
+    #[track_caller]
+    fn assert_selected(routes: &Routes, all: &Routes, name: &str) {
+        fn distances(routes: &Routes) -> [Option<f64>; 8] {
+            [
+                routes.free_5_turnpoints.as_ref().map(Route::distance),
+                routes.free_3_turnpoints.as_ref().map(Route::distance),
+                routes.triangle.as_ref().map(Triangle::distance),
+                routes.out_and_return.as_ref().map(OutAndReturn::distance),
+                routes.straight_line.as_ref().map(Line::distance),
+                routes.olc_distance.as_ref().map(Line::distance),
+                routes.speed_2_turnpoints.as_ref().map(Route::distance),
+                routes.speed_3_turnpoints.as_ref().map(Route::distance),
+            ]
+        }
+        let large_tolerance =
+            RouteSet::TRIANGLE | RouteSet::SPEED_2_TURNPOINTS | RouteSet::SPEED_3_TURNPOINTS;
+        let selected = routes.selected();
+        let distances = distances(routes).into_iter().zip(distances(all));
+        for ((route, _), (actual, expected)) in RouteSet::NAMES.into_iter().zip(distances) {
+            let expected = expected.filter(|_| selected.contains(route));
+            let context = format!("{name}: {route:?} of {selected:?}");
+            assert_eq!(actual.is_some(), expected.is_some(), "{context}");
+            let difference = actual.unwrap_or(0.) - expected.unwrap_or(0.);
+            let tolerance = if large_tolerance.contains(route) {
+                1.
+            } else {
+                0.005
+            };
+            assert_le!(difference.abs(), tolerance, "{context}");
+        }
+    }
+
     #[test]
     fn no_fixes() {
-        let routes = ContestOptimizer::new().solve();
+        let routes = ContestOptimizer::all().solve();
         assert_none!(routes.free_5_turnpoints);
         assert_none!(routes.free_3_turnpoints);
         assert_none!(routes.triangle);
@@ -600,7 +718,7 @@ mod tests {
 
     #[test]
     fn one_fix() {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         optimizer.push(fix(50., 6., 200)).unwrap();
         let routes = optimizer.solve();
         for route in [
@@ -627,7 +745,7 @@ mod tests {
     #[test]
     fn fix_out_of_order() {
         let fix_at = |time| Fix::new(time, 50., 6., 200).unwrap();
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         assert_ok!(optimizer.push(fix_at(-10)));
         assert_ok!(optimizer.push(fix_at(60)));
         assert_ok!(optimizer.push(fix_at(60)));
@@ -644,7 +762,7 @@ mod tests {
 
     #[test]
     fn lines_between_fixes_at_one_place() {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for _ in 0..3 {
             optimizer.push(fix(50., 6., 200)).unwrap();
         }
@@ -664,7 +782,7 @@ mod tests {
             fix(0., -179., i32::MIN),
             fix(0., 179.5, 500),
         ];
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in fixes {
             optimizer.push(fix).unwrap();
         }
@@ -692,7 +810,7 @@ mod tests {
             fix(50.25, 6.6, 1000),
             fix(50.001, 6., 1000),
         ];
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in fixes {
             optimizer.push(fix).unwrap();
         }
@@ -727,7 +845,7 @@ mod tests {
             (7201, 5., 2000),
         ]
         .map(|(time, longitude, altitude)| Fix::new(time, 0., longitude, altitude).unwrap());
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in fixes {
             optimizer.push(fix).unwrap();
         }
@@ -745,38 +863,87 @@ mod tests {
     }
 
     #[test]
-    fn without_speed_routes() {
-        let [mut with_speed, mut without_speed] =
-            [ContestOptimizer::new(), ContestOptimizer::without_speed()];
-        for (_, fixes) in traces::scenarios(0, 60) {
-            for optimizer in [&mut with_speed, &mut without_speed] {
-                for &fix in &fixes {
-                    optimizer.push(fix).unwrap();
+    fn selected_routes() {
+        for seed in 0..5 {
+            for (name, fixes) in traces::scenarios(seed, 40) {
+                let all = solve(RouteSet::ALL, &fixes);
+                for selected in selections() {
+                    let routes = solve(selected, &fixes);
+                    assert_eq!(routes.selected(), selected);
+                    assert_selected(&routes, &all, &name);
                 }
             }
-            let Solution::Final(routes) = without_speed.solve_while(|| true) else {
-                panic!("the calculation is not complete");
-            };
-            let expected = Routes {
-                speed_2_turnpoints: None,
-                speed_3_turnpoints: None,
-                ..with_speed.solve()
-            };
-            assert_eq!(routes, expected);
         }
+    }
+
+    /// Returns the number of steps for a calculation after each fix.
+    fn steps(selected: RouteSet, fixes: &[Fix]) -> usize {
+        let mut optimizer = ContestOptimizer::new(selected);
+        let mut steps = 0;
+        for &fix in fixes {
+            optimizer.push(fix).unwrap();
+            optimizer.solve_while(|| {
+                steps += 1;
+                true
+            });
+        }
+        steps
+    }
+
+    #[test]
+    fn no_steps_for_other_free_distance_routes() {
+        let fixes = near_ties::zigzag(500, 125);
+        let [five, three, line, olc_distance, both] = [
+            RouteSet::FREE_5_TURNPOINTS,
+            RouteSet::FREE_3_TURNPOINTS,
+            RouteSet::STRAIGHT_LINE,
+            RouteSet::OLC_DISTANCE,
+            RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS,
+        ]
+        .map(|selected| steps(selected, &fixes));
+        assert_lt!(five, both);
+        assert_lt!(three, both);
+        assert_lt!(line, three);
+        assert_lt!(olc_distance, line);
+    }
+
+    #[test]
+    fn no_steps_for_other_closed_routes() {
+        let fixes = traces::scenarios(0, 200).swap_remove(0).1;
+        let [triangle, out_and_return, both] = [
+            RouteSet::TRIANGLE,
+            RouteSet::OUT_AND_RETURN,
+            RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN,
+        ]
+        .map(|selected| steps(selected, &fixes));
+        assert_lt!(triangle, both);
+        assert_lt!(out_and_return, both);
+    }
+
+    #[test]
+    fn no_steps_for_other_speed_routes() {
+        let fixes = traces::scenarios(0, 200).swap_remove(0).1;
+        let [two, three, both] = [
+            RouteSet::SPEED_2_TURNPOINTS,
+            RouteSet::SPEED_3_TURNPOINTS,
+            RouteSet::SPEED_2_TURNPOINTS | RouteSet::SPEED_3_TURNPOINTS,
+        ]
+        .map(|selected| steps(selected, &fixes));
+        assert_lt!(two, both);
+        assert_lt!(three, both);
     }
 
     /// The free distance is slow on this flight. It must not delay the speed
     /// routes, and they must not delay the free distance.
     #[test]
     fn searches_take_turns() {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         for fix in near_ties::zigzag(2_000, 1_500) {
             optimizer.push(fix).unwrap();
         }
         let is_final = |optimizer: &ContestOptimizer| {
-            let speed = optimizer.speed.as_ref().map(SpeedRoutes::is_final);
-            [Some(optimizer.free.is_final()), speed]
+            let free = optimizer.free.as_ref().map(FreeDistance::is_final);
+            [free, optimizer.speed.as_ref().map(SpeedRoutes::is_final)]
         };
         while is_final(&optimizer)[1] == Some(false) {
             optimizer.step();
@@ -788,7 +955,7 @@ mod tests {
 
     #[test]
     fn routes_grow_with_the_flight() {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         let fixes: Vec<_> = (0..8)
             .map(|i| fix(50. + f64::from(i % 2), 6., 1000 - i))
             .collect();
@@ -812,7 +979,7 @@ mod tests {
 
     #[test]
     fn solve_while_continues_an_interrupted_calculation() {
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         assert_matches!(optimizer.solve_while(|| false), Solution::Final(_));
         optimizer.push(fix(50., 6., 1000)).unwrap();
         optimizer.push(fix(51., 6., 1000)).unwrap();
@@ -853,7 +1020,7 @@ mod tests {
     /// and compares each result with the brute-force solver.
     fn check_interim_routes(rng: &mut Rng, name: &str, fixes: &[Fix]) {
         let oracle = Oracle::new(fixes);
-        let mut optimizer = ContestOptimizer::new();
+        let mut optimizer = ContestOptimizer::all();
         let mut previous = [0.; 2];
         let mut n = 0;
         loop {

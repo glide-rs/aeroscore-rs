@@ -13,7 +13,7 @@ const TOLERANCE: f64 = 0.005;
 /// Checks both routes against the rules and the brute-force solver.
 #[track_caller]
 fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
-    let n = optimizer.fixes().len();
+    let n = optimizer.trace.fixes().len();
     for turnpoints in [Turnpoints::Five, Turnpoints::Three] {
         let length = assert_valid(optimizer, turnpoints);
         let expected = oracle.longest_length(n, turnpoints.legs());
@@ -28,7 +28,7 @@ fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
 /// Checks that a route obeys all rules, and returns its length in meters.
 #[track_caller]
 fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
-    let fixes = optimizer.fixes();
+    let fixes = optimizer.trace.fixes();
     let (length, route) = optimizer.longest(turnpoints);
     let route: Vec<_> = route.collect();
     assert_eq!(route.len(), turnpoints.legs() + 1);
@@ -50,7 +50,7 @@ fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
 /// meters.
 #[track_caller]
 fn assert_valid_lines(optimizer: &FreeDistance) -> [f64; 2] {
-    let fixes = optimizer.fixes();
+    let fixes = optimizer.trace.fixes();
     let ellipsoid = Ellipsoid::wgs84();
     let assert_length = |(length, [start, finish]): (f64, [usize; 2])| {
         let distance = ellipsoid.distance(&fixes[start], &fixes[finish]);
@@ -87,7 +87,7 @@ fn check(name: &str, fixes: &[Fix]) {
 fn check_with_tuning(name: &str, fixes: &[Fix], tuning: fn() -> Tuning) {
     let oracle = Oracle::new(fixes);
     let [mut live, mut complete] = [0; 2].map(|_| {
-        let mut optimizer = FreeDistance::new();
+        let mut optimizer = FreeDistance::new(RouteSet::ALL);
         optimizer.rows.tuning = tuning();
         optimizer
     });
@@ -118,7 +118,7 @@ fn interrupted_lines() {
         let mut rng = Rng::new(seed);
         for (name, fixes) in traces::scenarios(seed, 60) {
             let fixes = traces::with_jumps(&mut rng, &fixes, 20);
-            let mut optimizer = FreeDistance::new();
+            let mut optimizer = FreeDistance::new(RouteSet::ALL);
             let mut previous = [0.; 2];
             let mut rest = fixes.iter();
             while !rest.as_slice().is_empty() || !optimizer.is_final() {
@@ -135,7 +135,7 @@ fn interrupted_lines() {
                 previous = lengths;
             }
 
-            let mut complete = FreeDistance::new();
+            let mut complete = FreeDistance::new(RouteSet::ALL);
             for &fix in &fixes {
                 complete.push(fix);
             }
@@ -148,7 +148,7 @@ fn interrupted_lines() {
 /// Each new fix makes the line longer by less than the search tolerance.
 #[test]
 fn small_improvements_of_the_straight_line() {
-    let mut optimizer = FreeDistance::new();
+    let mut optimizer = FreeDistance::new(RouteSet::ALL);
     let fixes = [(0., 10.), (0., 0.)].map(|(lat, lon)| fix(lat, lon, 500));
     for fix in fixes {
         optimizer.push(fix);
@@ -192,7 +192,7 @@ fn far_fix_after_a_solution() {
     for seed in 0..20 {
         let mut rng = Rng::new(seed);
         for (name, mut fixes) in traces::scenarios(seed, 64) {
-            let mut live = FreeDistance::new();
+            let mut live = FreeDistance::new(RouteSet::ALL);
             live.rows.tuning.searches = 0;
             for &fix in &fixes {
                 live.push(fix);
@@ -206,7 +206,7 @@ fn far_fix_after_a_solution() {
             solve(&mut live);
             assert_longest(&live, &Oracle::new(&fixes), &name);
 
-            let mut complete = FreeDistance::new();
+            let mut complete = FreeDistance::new(RouteSet::ALL);
             for &fix in &fixes {
                 complete.push(fix);
             }
@@ -283,7 +283,7 @@ fn rows_on_long_flights_with_jumps() {
         (2, 20_000, 1200, [4, 8].into()),
     ] {
         let fixes = traces::long_descent_with_jumps(seed, n, descent);
-        let mut optimizer = FreeDistance::new();
+        let mut optimizer = FreeDistance::new(RouteSet::ALL);
         for &fix in &fixes {
             optimizer.push(fix);
         }
@@ -303,7 +303,7 @@ fn bounds_limit_the_work() {
         ("wave", near_ties::wave(2_500), 6_000),
         ("zigzag", near_ties::zigzag(2_500, 625), 200),
     ] {
-        let mut optimizer = FreeDistance::new();
+        let mut optimizer = FreeDistance::new(RouteSet::ALL);
         let mut steps = 0;
         for &fix in &fixes {
             optimizer.push(fix);
