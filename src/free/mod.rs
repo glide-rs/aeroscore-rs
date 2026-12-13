@@ -42,6 +42,13 @@
 //! to them. Neither needs its own search: step 1 measures the distance from the
 //! first fix to each new one, and finds the longest prefix with one leg.
 //!
+//! # Selection
+//!
+//! The caller selects the routes with a [`RouteSet`]. The optimizer then finds
+//! only the prefixes that these routes need: five for at most five turnpoints,
+//! four for at most three, one for the straight line, and none for the OLC
+//! Distance. Finishes for other routes do not get into the queue.
+//!
 //! # Pruning
 //!
 //! A search examines [`Span`]s of fixes instead of single fixes. For each span,
@@ -145,8 +152,10 @@ impl Turnpoints {
     }
 }
 
-/// Finds the longest routes with at most five and at most three turnpoints.
+/// Finds the longest routes with at most five and at most three turnpoints, and
+/// the longest lines.
 pub struct FreeDistance {
+    selected: RouteSet,
     trace: Trace,
 
     /// The fixes before this index have complete prefixes.
@@ -308,8 +317,10 @@ impl Search {
 }
 
 impl FreeDistance {
-    pub fn new() -> Self {
+    /// The results for routes that are not in `selected` are not correct.
+    pub fn new(selected: RouteSet) -> Self {
         Self {
+            selected,
             trace: Trace::new(),
             done: 0,
             task: Task::AddFix,
@@ -397,7 +408,7 @@ impl FreeDistance {
     fn process_fix(&mut self, fix: usize) {
         self.task = match self.task {
             Task::AddFix => {
-                if self.add_fix(fix) {
+                if self.add_fix(fix) && self.prefix_legs() > 0 {
                     Task::FindPrefix { legs: 1 }
                 } else {
                     Task::CompleteSpans
@@ -405,7 +416,7 @@ impl FreeDistance {
             }
             Task::FindPrefix { legs } => {
                 self.start_search(fix, legs, NO_CEILING, NO_PATH);
-                if legs < PREFIX_LEGS {
+                if legs < self.prefix_legs() {
                     Task::FindPrefix { legs: legs + 1 }
                 } else {
                     Task::FindRoutes
@@ -415,8 +426,10 @@ impl FreeDistance {
                 self.offer_straight_line(self.prefix(fix, 1).path);
                 let legs = Turnpoints::Three.legs();
                 self.consider(fix, Turnpoints::Three, self.prefix(fix, legs).path);
-                let length = self.longest[Turnpoints::Five as usize].length;
-                self.start_search(fix, MAX_LEGS, NO_CEILING, length);
+                if self.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
+                    let length = self.longest[Turnpoints::Five as usize].length;
+                    self.start_search(fix, MAX_LEGS, NO_CEILING, length);
+                }
                 Task::CompleteSpans
             }
             Task::CompleteSpans => {
@@ -427,6 +440,20 @@ impl FreeDistance {
                 Task::AddFix
             }
         };
+    }
+
+    /// Returns the largest number of legs of the prefixes that the selected
+    /// routes need.
+    fn prefix_legs(&self) -> usize {
+        if self.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
+            PREFIX_LEGS
+        } else if self.selected.contains(RouteSet::FREE_3_TURNPOINTS) {
+            Turnpoints::Three.legs()
+        } else if self.selected.contains(RouteSet::STRAIGHT_LINE) {
+            1
+        } else {
+            0
+        }
     }
 
     /// Starts the work for a fix.
@@ -473,13 +500,14 @@ impl FreeDistance {
         }
     }
 
-    /// Stores the longest path to a finish if it is valid.
+    /// Stores the longest path to a finish if it is valid and if its number of
+    /// turnpoints is selected.
     ///
     /// Otherwise, adds the finish to the queue if a route to it can be longer
     /// than the longest known one.
     fn consider(&mut self, finish: usize, turnpoints: Turnpoints, path: Path) {
         let known = self.longest[turnpoints as usize].length;
-        if path.length <= known {
+        if path.length <= known || !self.selected.contains(turnpoints.route()) {
             return;
         }
         let ceiling = rules::max_start_altitude(self.trace.altitude(finish));

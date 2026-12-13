@@ -159,7 +159,7 @@ impl ContestOptimizer {
             selected: routes,
             fixes: Vec::new(),
             closed: routes.intersects(closed).then(ClosedRoutes::new),
-            free: routes.intersects(free).then(FreeDistance::new),
+            free: routes.intersects(free).then(|| FreeDistance::new(routes)),
             speed: routes.intersects(speed).then(SpeedRoutes::new),
             was_speed_step: false,
         }
@@ -634,7 +634,8 @@ mod tests {
     use crate::testing::oracle::Oracle;
     use crate::testing::{Rng, fix, near_ties, traces};
     use claims::{
-        assert_err, assert_ge, assert_le, assert_matches, assert_none, assert_ok, assert_some,
+        assert_err, assert_ge, assert_le, assert_lt, assert_matches, assert_none, assert_ok,
+        assert_some,
     };
 
     fn indices(route: &Route) -> Vec<usize> {
@@ -873,6 +874,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Returns the number of steps for a calculation after each fix.
+    fn steps(selected: RouteSet, fixes: &[Fix]) -> usize {
+        let mut optimizer = ContestOptimizer::new(selected);
+        let mut steps = 0;
+        for &fix in fixes {
+            optimizer.push(fix).unwrap();
+            optimizer.solve_while(|| {
+                steps += 1;
+                true
+            });
+        }
+        steps
+    }
+
+    #[test]
+    fn no_steps_for_other_free_distance_routes() {
+        let fixes = near_ties::zigzag(500, 125);
+        let [five, three, line, olc_distance, both] = [
+            RouteSet::FREE_5_TURNPOINTS,
+            RouteSet::FREE_3_TURNPOINTS,
+            RouteSet::STRAIGHT_LINE,
+            RouteSet::OLC_DISTANCE,
+            RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS,
+        ]
+        .map(|selected| steps(selected, &fixes));
+        assert_lt!(five, both);
+        assert_lt!(three, both);
+        assert_lt!(line, three);
+        assert_lt!(olc_distance, line);
     }
 
     /// The free distance is slow on this flight. It must not delay the speed
