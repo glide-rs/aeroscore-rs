@@ -53,10 +53,10 @@
 //!
 //! [distance bound]: crate::geodesic::max_distance()
 
-use super::path::MAX_LEGS;
-use super::span::Span;
 use super::trace::Trace;
 use super::{BOUND_PADDING, NO_CEILING};
+use crate::path::MAX_LEGS;
+use crate::span::Span;
 
 /// The number of stored rows.
 ///

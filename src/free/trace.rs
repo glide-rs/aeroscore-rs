@@ -1,10 +1,5 @@
 use crate::Fix;
-use crate::geodesic::{Ellipsoid, FAR_SLOPE, NEAR_SLOPE, Position};
-
-/// The largest chord in meters from the first fix for [`NEAR_SLOPE`].
-///
-/// The chord between two such fixes is at most 4,000 km.
-const NEAR_LIMIT: f64 = 2_000_000.;
+use crate::geodesic::{Ellipsoid, FAR_SLOPE, NEAR_LIMIT, NEAR_SLOPE, Position};
 
 /// The fixes of a flight, and values that depend only on them.
 ///

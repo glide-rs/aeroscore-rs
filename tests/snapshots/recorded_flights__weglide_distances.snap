@@ -6,9 +6,11 @@ route           WeGlide km  aeroscore km  flight
 5 turnpoints       1580.06       1580.07  altitude-rule-1605km
 FAI triangle          4.82          4.92  altitude-rule-1605km
 straight line      1309.80       1309.80  altitude-rule-1605km
+speed               403.76        403.77  altitude-rule-1605km
 5 turnpoints        708.75        708.75  altitude-rule-709km
 FAI triangle        334.93        334.93  altitude-rule-709km
 out-and-return      287.54        287.54  altitude-rule-709km
+speed               247.92        247.92  altitude-rule-709km
 5 turnpoints        443.53        443.54  gps-jump-1632km
 FAI triangle        392.97        393.09  gps-jump-1632km
 out-and-return      362.83        362.65  gps-jump-1632km
@@ -18,27 +20,36 @@ FAI triangle         40.27         40.27  gps-jump-6277km
 3 turnpoints        361.76        361.76  landout-512km
 FAI triangle         24.41         24.41  landout-512km
 out-and-return      182.95        182.95  landout-512km
+speed               219.69        219.69  landout-512km
 5 turnpoints         37.97         37.97  local-40km
 FAI triangle         27.76         27.76  local-40km
 out-and-return       18.82         18.81  local-40km
+speed                14.17         14.17  local-40km
 5 turnpoints        405.56        405.56  mountains-407km
 FAI triangle        279.46        279.57  mountains-407km
 out-and-return      234.18        234.18  mountains-407km
+speed               163.41        163.42  mountains-407km
 5 turnpoints        440.31        440.31  no-pressure-altitude-440km
 FAI triangle         21.12         21.12  no-pressure-altitude-440km
 out-and-return      158.72        158.71  no-pressure-altitude-440km
+speed               211.09        211.09  no-pressure-altitude-440km
 5 turnpoints        991.09        992.49  thermals-1023km
 FAI triangle        206.23        206.23  thermals-1023km
 out-and-return      807.83        807.83  thermals-1023km
+speed               257.89        258.00  thermals-1023km
 5 turnpoints        764.76        765.10  triangle-776km
 FAI triangle        745.50        745.61  triangle-776km
 out-and-return      596.56        596.56  triangle-776km
+speed               229.88        229.88  triangle-776km
 5 turnpoints       1186.80       1186.77  wave-1189km
 FAI triangle         19.67         19.72  wave-1189km
 straight line       951.46        951.67  wave-1189km
+speed               410.90        410.90  wave-1189km
 5 turnpoints        203.03        203.03  wave-210km
 FAI triangle         98.78         98.77  wave-210km
 out-and-return       75.27         75.27  wave-210km
+speed               108.08        108.08  wave-210km
 5 turnpoints       2885.33       2885.33  wave-2885km
 FAI triangle         93.66         94.05  wave-2885km
 out-and-return     1040.05       1040.27  wave-2885km
+speed               531.17        531.17  wave-2885km

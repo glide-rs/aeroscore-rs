@@ -1,11 +1,13 @@
 //! Measures the time to find the best routes of complete flights.
 //!
-//! Each flight has two benchmarks:
+//! Each flight has three benchmarks:
 //!
 //! - *from scratch*: one calculation after the last fix
 //! - *one fix at a time*: a calculation after each fix, as during a flight
+//! - *without speed routes*: the same, but the optimizer does not look for the
+//!   speed routes
 //!
-//! All benchmarks together need approximately 9 minutes. A filter selects some
+//! All benchmarks together need approximately 14 minutes. A filter selects some
 //! of them:
 //!
 //! ```text
@@ -62,8 +64,7 @@ fn from_scratch(fixes: &[Fix]) -> Routes {
     optimizer.solve()
 }
 
-fn one_fix_at_a_time(fixes: &[Fix]) -> Routes {
-    let mut optimizer = ContestOptimizer::new();
+fn one_fix_at_a_time(mut optimizer: ContestOptimizer, fixes: &[Fix]) -> Routes {
     for &fix in fixes {
         optimizer.push(fix).unwrap();
         optimizer.solve();
@@ -77,7 +78,10 @@ fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
     group.sample_size(10);
     group.bench_function("from scratch", |b| b.iter(|| from_scratch(fixes)));
     group.bench_function("one fix at a time", |b| {
-        b.iter(|| one_fix_at_a_time(fixes));
+        b.iter(|| one_fix_at_a_time(ContestOptimizer::new(), fixes));
+    });
+    group.bench_function("without speed routes", |b| {
+        b.iter(|| one_fix_at_a_time(ContestOptimizer::without_speed(), fixes));
     });
     group.finish();
 }

@@ -1,9 +1,9 @@
 //! Algorithms for glider pilots.
 //!
 //! [`ContestOptimizer`] finds the best free distance routes, the largest FAI
-//! triangle, the best out-and-return, and the longest straight lines of a flight
-//! for online contests. [`Routes`] combines them into the scores of these
-//! contests.
+//! triangle, the best out-and-return, the longest straight lines, and the best
+//! speed routes of a flight for online contests. [`Routes`] combines them into
+//! the scores of these contests.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -13,8 +13,11 @@ mod fix;
 mod free;
 mod geodesic;
 mod optimizer;
+mod path;
 mod rules;
 mod scores;
+mod span;
+mod speed;
 #[cfg(test)]
 mod testing;
 
@@ -23,7 +26,7 @@ pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
     Triangle,
 };
-pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, WeGlideScore};
+pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, SpeedScore, WeGlideScore};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

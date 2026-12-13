@@ -20,13 +20,15 @@ impl Fix {
     /// flight, for example from the last midnight before the takeoff. It
     /// continues to increase after the next midnight. Times before this moment
     /// are negative. A Unix timestamp fits into an [`i32`] only until January
-    /// 2038.
+    /// 2038. Only the [speed routes] use the time.
     ///
     /// North and east are positive. The altitude has no effect on distances.
-    /// Only the [1000 m rule] uses it. All fixes of a flight must use the same
-    /// altitude source, for example the pressure altitude.
+    /// Only the [1000 m rule] and the [speed routes] use it. All fixes of a
+    /// flight must use the same altitude source, for example the pressure
+    /// altitude.
     ///
     /// [1000 m rule]: crate::ContestOptimizer#rules
+    /// [speed routes]: crate::ContestOptimizer#speed-routes
     ///
     /// # Errors
     ///

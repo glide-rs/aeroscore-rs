@@ -14,7 +14,7 @@
 
 use aeroscore::{
     AreaBonus, ContestOptimizer, DmstFreeRoute, DmstFreeScore, Fix, Line as RouteLine,
-    OlcPlusScore, OutAndReturn, Route, RoutePoint, Triangle, WeGlideScore,
+    OlcPlusScore, OutAndReturn, Route, RoutePoint, SpeedScore, Triangle, WeGlideScore,
 };
 use claims::assert_le;
 use common::{fixes, lines};
@@ -95,13 +95,35 @@ const LINE_DISTANCES: [(&str, [f64; 2]); 15] = [
     ("gps-jump-6277km", [3_092_620.222, 3_048_716.030]),
 ];
 
+/// The name of each flight, and the distances in meters of its best speed
+/// routes with at most 2 and at most 3 turnpoints.
+///
+/// These distances also come from a different algorithm.
+const SPEED_DISTANCES: [(&str, [f64; 2]); 15] = [
+    ("local-40km", [29_392.670, 34_335.419]),
+    ("wave-210km", [108_077.289, 125_221.188]),
+    ("mountains-407km", [163_415.133, 167_244.163]),
+    ("no-pressure-altitude-440km", [211_092.768, 214_488.861]),
+    ("landout-512km", [219_694.517, 224_070.938]),
+    ("slow-logger-528km", [265_902.453, 270_215.968]),
+    ("altitude-rule-592km", [297_075.191, 300_342.041]),
+    ("altitude-rule-709km", [247_921.250, 250_892.915]),
+    ("triangle-776km", [229_882.200, 231_878.759]),
+    ("thermals-1023km", [258_001.447, 259_036.170]),
+    ("wave-1189km", [410_902.955, 423_523.291]),
+    ("altitude-rule-1605km", [403_767.861, 408_948.629]),
+    ("gps-jump-1632km", [1_349_468.605, 1_384_995.021]),
+    ("wave-2885km", [531_171.458, 535_240.125]),
+    ("gps-jump-6277km", [6_145_520.246, 6_159_554.741]),
+];
+
 /// The largest permitted difference in meters.
 ///
 /// Each of the two algorithms can lose approximately 5 mm.
 const TOLERANCE: f64 = 0.01;
 
-/// The largest permitted difference in meters for triangles.
-const TRIANGLE_TOLERANCE: f64 = 1.;
+/// The largest permitted difference in meters for triangles and speed routes.
+const LARGE_TOLERANCE: f64 = 1.;
 
 /// The best routes and the scores of a flight.
 ///
@@ -113,9 +135,13 @@ struct BestRoutes {
     out_and_return: OutAndReturn,
     straight_line: RouteLine,
     olc_distance: RouteLine,
+    /// The best speed routes with at most 2 and at most 3 turnpoints.
+    speed: [Route; 2],
     weglide: WeGlideScore,
     dmst_free: DmstFreeScore,
     olc_plus: OlcPlusScore,
+    weglide_speed: SpeedScore,
+    speed_olc: SpeedScore,
 }
 
 fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
@@ -124,11 +150,14 @@ fn solve(optimizer: &mut ContestOptimizer) -> BestRoutes {
         weglide: routes.weglide().unwrap(),
         dmst_free: routes.dmst_free().unwrap(),
         olc_plus: routes.olc_plus().unwrap(),
+        weglide_speed: routes.weglide_speed().unwrap(),
+        speed_olc: routes.speed_olc().unwrap(),
         free: [routes.free_5_turnpoints, routes.free_3_turnpoints].map(Option::unwrap),
         triangle: routes.triangle.unwrap(),
         out_and_return: routes.out_and_return.unwrap(),
         straight_line: routes.straight_line.unwrap(),
         olc_distance: routes.olc_distance.unwrap(),
+        speed: [routes.speed_2_turnpoints, routes.speed_3_turnpoints].map(Option::unwrap),
     }
 }
 
@@ -144,7 +173,7 @@ fn assert_distances(path: &Path, routes: &BestRoutes) {
     let mut flights = CLOSED_DISTANCES.iter();
     let (_, [triangle, out_and_return]) = flights.find(|flight| flight.0 == name).unwrap();
     let difference = (routes.triangle.distance() - triangle).abs();
-    assert_le!(difference, TRIANGLE_TOLERANCE, "{name}");
+    assert_le!(difference, LARGE_TOLERANCE, "{name}");
     let difference = (routes.out_and_return.distance() - out_and_return).abs();
     assert_le!(difference, TOLERANCE, "{name}");
 
@@ -153,6 +182,17 @@ fn assert_distances(path: &Path, routes: &BestRoutes) {
     let lines = [&routes.straight_line, &routes.olc_distance];
     for (line, expected) in lines.iter().zip(distances) {
         assert_le!((line.distance() - expected).abs(), TOLERANCE, "{name}");
+    }
+
+    let mut flights = SPEED_DISTANCES.iter();
+    let (_, distances) = flights.find(|flight| flight.0 == name).unwrap();
+    for (route, expected) in routes.speed.iter().zip(distances) {
+        let difference = (route.distance() - expected).abs();
+        assert_le!(difference, LARGE_TOLERANCE, "{name}");
+        let points = route.points();
+        let [start, finish] = [points[0], points[points.len() - 1]].map(|point| point.fix);
+        assert_le!(finish.time() - start.time(), 7200, "{name}");
+        assert_le!(start.altitude(), finish.altitude(), "{name}");
     }
 }
 
@@ -187,6 +227,10 @@ fn describe(routes: &BestRoutes) -> String {
         add_route(name, line.distance(), &[line.start(), line.finish()]);
     }
 
+    let [two, three] = &routes.speed;
+    add_route("speed, 2 turnpoints", two.distance(), two.points());
+    add_route("speed, 3 turnpoints", three.distance(), three.points());
+
     let area_bonus = match routes.weglide.area_bonus() {
         AreaBonus::Triangle(_) => "FAI triangle",
         AreaBonus::OutAndReturn(_) => "out-and-return",
@@ -203,6 +247,10 @@ fn describe(routes: &BestRoutes) -> String {
     writeln!(text, "DMSt free flight: {points:.2} points, {dmst_route}").unwrap();
     let points = routes.olc_plus.points();
     writeln!(text, "OLC Plus: {points:.2} points").unwrap();
+    let points = routes.weglide_speed.points();
+    writeln!(text, "WeGlide Speed: {points:.2} points").unwrap();
+    let points = routes.speed_olc.points();
+    writeln!(text, "Speed-OLC: {points:.2} points").unwrap();
     text
 }
 
@@ -258,6 +306,8 @@ struct WeGlide {
     out_and_return_km: Option<f64>,
     /// The distance of the longest line between two fixes.
     straight_line_km: Option<f64>,
+    /// The distance of the best speed route with at most 2 turnpoints.
+    speed_km: Option<f64>,
 }
 
 /// Returns `true` if a fix is more than one degree away from the last one.
@@ -313,6 +363,7 @@ fn weglide_distances() {
                 weglide.straight_line_km,
                 routes.straight_line.distance(),
             ),
+            ("speed", weglide.speed_km, routes.speed[0].distance()),
         ] {
             if let Some(weglide) = weglide {
                 let aeroscore = aeroscore / 1000.;

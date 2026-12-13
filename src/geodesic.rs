@@ -87,6 +87,12 @@ impl Position {
 /// 4,000 km.
 pub const NEAR_SLOPE: f64 = 1.1;
 
+/// The largest chord in meters from the first fix of a flight for
+/// [`NEAR_SLOPE`].
+///
+/// The chord between two such fixes is at most 4,000 km.
+pub const NEAR_LIMIT: f64 = 2_000_000.;
+
 /// An upper limit for the slope of [`max_distance()`] for all chords.
 ///
 /// The linear part of the bound has this slope.
@@ -98,6 +104,10 @@ pub const FAR_SLOPE: f64 = 1.87;
 /// The chord is slightly below `x = 0.1`, where the proof for the polynomial
 /// ends. The value is already larger than the polynomial there.
 const FAR_START: [f64; 2] = [4_006_880., 4_076_870.];
+
+/// The length in meters that covers the rounding errors of the positions and of
+/// the polynomial in [`max_distance()`].
+const BOUND_PADDING: f64 = 0.000_002;
 
 /// Returns an upper bound in meters for the length of a geodesic with the given
 /// chord.
@@ -142,15 +152,59 @@ const FAR_START: [f64; 2] = [4_006_880., 4_076_870.];
 /// of two convex functions is convex.
 #[inline]
 pub fn max_distance(chord: f64) -> f64 {
-    /// The length in meters that covers the rounding errors of the positions
-    /// and of the polynomial.
-    const PADDING: f64 = 0.000_002;
     const SCALE: f64 = 0.25 / (MIN_CURVATURE_RADIUS * MIN_CURVATURE_RADIUS);
 
     let x = chord * chord * SCALE;
     let factor = 1. + x * (1. / 6. + x * (3. / 40. + x * (5. / 112. + x * 0.034)));
     let [far_chord, far_distance] = FAR_START;
-    (chord * factor + PADDING).max(far_distance + FAR_SLOPE * (chord - far_chord))
+    (chord * factor + BOUND_PADDING).max(far_distance + FAR_SLOPE * (chord - far_chord))
+}
+
+/// The greatest length in meters for which [`max_excess()`] has a bound.
+const MAX_EXCESS_LENGTH: f64 = 1_000_000.;
+
+/// Returns an upper bound in meters for the *excess* of [`max_distance()`].
+///
+/// The excess is the difference between the distance bound and the length of
+/// the geodesic. The result is valid for all geodesics that are not longer than
+/// `length`. It is infinite if `length` is more than [`MAX_EXCESS_LENGTH`].
+///
+/// # Proof
+///
+/// Let s be the length of a geodesic, c its chord, R the smallest radius of
+/// curvature of the ellipsoid, and M the largest one.
+///
+/// The curvature vector of a geodesic is perpendicular to the surface, and its
+/// length is at least 1/M. The perpendicular direction turns by at most s/R
+/// along the geodesic. Thus the unit tangents at two points differ by at least
+/// `u cos(s/R) / M`, where u is the length of the geodesic between these
+/// points. The scalar product of two unit vectors is 1 minus half the square of
+/// their difference. The integral of this product over all pairs of points is
+/// c², so
+///
+/// ```text
+/// c² <= s² - s⁴ cos²(s/R) / 12 M²
+/// c  <= s  - s³ cos²(s/R) / 24 M²
+/// ```
+///
+/// The polynomial starts with `c + c³ / 24 R²`. The chord is at most s, so the
+/// excess is at most
+///
+/// ```text
+/// s³ / 24 (1 / R² - cos²(s/R) / M²) + the other terms for c = s
+/// ```
+///
+/// Divided by s³, this increases with s. At s = 1,000 km, it is less than
+/// `1 / 510 R²`, with the M of 6,399,594 m at the poles.
+pub fn max_excess(length: f64) -> f64 {
+    const SCALE: f64 = 1. / (510. * MIN_CURVATURE_RADIUS * MIN_CURVATURE_RADIUS);
+
+    if length <= MAX_EXCESS_LENGTH {
+        // The rounding errors can add to the padding instead of using it.
+        length * length * length * SCALE + 2. * BOUND_PADDING
+    } else {
+        f64::INFINITY
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +259,26 @@ mod tests {
             let limit = 0.000_01 + distance.powi(3) / MIN_CURVATURE_RADIUS.powi(2) / 1_100.;
             assert_le!(bound - distance, limit, "{a:?} {b:?}");
         }
+    }
+
+    #[test]
+    fn max_excess_covers_the_difference_to_the_distance() {
+        let ellipsoid = Ellipsoid::wgs84();
+        let mut rng = Rng::new(43);
+        for _ in 0..100_000 {
+            let a = rng.fix();
+            let offset = 10f64.powf(rng.range(-6., 1.2));
+            let b = fix(
+                (a.latitude() + rng.range(-offset, offset)).clamp(-90., 90.),
+                wrap_longitude(a.longitude() + rng.range(-offset, offset)),
+                0,
+            );
+            let [distance, bound] = assert_bounded(&ellipsoid, a, b);
+            assert_le!(bound - distance, max_excess(distance), "{a:?} {b:?}");
+            assert_le!(max_excess(distance), max_excess(distance * 1.1));
+        }
+        assert_le!(max_excess(100_000.), 0.05);
+        assert_eq!(max_excess(1_000_001.), f64::INFINITY);
     }
 
     #[test]

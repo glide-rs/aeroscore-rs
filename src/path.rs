@@ -3,9 +3,9 @@ pub const MAX_LEGS: usize = 6;
 
 /// A start, turnpoints, and an end in time order.
 ///
-/// A path does not always obey the 1000 m rule. A leg can start and end at the
-/// same fix. Such a leg has no length, so a path with few turnpoints is also a
-/// path with more legs.
+/// A path does not always obey the [rules](crate::rules). A leg can start and
+/// end at the same fix. Such a leg has no length, so a path with few turnpoints
+/// is also a path with more legs.
 #[derive(Clone, Copy, Debug)]
 pub struct Path {
     /// The sum of the distances of all legs in meters.
@@ -21,7 +21,7 @@ impl Path {
     /// Returns a path that stays at one fix.
     ///
     /// It can have any number of legs.
-    pub fn at(fix: usize) -> Self {
+    pub const fn at(fix: usize) -> Self {
         Self {
             length: 0.,
             fixes: [fix as u32; MAX_LEGS + 1],
