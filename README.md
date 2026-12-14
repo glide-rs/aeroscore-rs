@@ -32,6 +32,9 @@ Features
 - A projection of the free distance for the way home: the best route if the
   glider now flies straight home with a given glide ratio. The route can also
   finish before the glider is too low for the 1000 m rule.
+- The largest FAI triangle and the best out-and-return that the glider can still
+  complete by flying back to their start, with the distance, the direction, and
+  the minimum altitude there
 - Calculations that can be interrupted and continued
 
 A contest server can give a different result, for example if it uses another
@@ -107,6 +110,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The arrival altitude must come from the same source as the altitudes of the
 fixes. `project_while()` limits the calculation time.
 
+`project_closing()` returns the largest FAI triangle and the best out-and-return
+if the glider now flies back to their start:
+
+```rust
+use aeroscore::{ContestOptimizer, Fix, RouteSet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut optimizer = ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
+    optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
+    optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?)?;
+
+    if let Some(triangle) = optimizer.project_closing().triangle {
+        println!("FAI triangle: {:.1} km", triangle.distance() / 1000.);
+        let distance = triangle.distance_to_start() / 1000.;
+        let bearing = triangle.bearing_to_start();
+        let altitude = triangle.min_finish_altitude();
+        println!("Fly {distance:.1} km to {bearing:.0}°, finish at {altitude} m or above");
+    }
+
+    Ok(())
+}
+```
+
+A finish is possible anywhere within 1 km of the start. The minimum altitude only
+comes from the 1000 m rule. It can be below the ground, and the optimizer does
+not check if the glider can arrive there at this altitude.
+
 A `RouteSet` selects contests such as `WEGLIDE`, single routes such as
 `TRIANGLE`, or both. All other routes and scores are `None`.
 
@@ -137,6 +168,10 @@ flights, and at most 12 seconds for other recorded flights with up to 54,000
 fixes. Most single projections need approximately 0.1 ms. The slowest one needed
 approximately 0.3 seconds, because the glider reached a new altitude level.
 `project_while()` can interrupt it.
+
+The closed routes that the glider can still complete add at most 1.5 seconds in
+total for these recorded flights, with a calculation after each fix. Most of
+these calculations need less than 0.05 ms. The slowest one needed 2.1 ms.
 
 The calculation time has no fixed limit. Long generated flights with many routes
 of almost the same distance can need minutes. The worst case for the speed routes
