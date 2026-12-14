@@ -1,7 +1,7 @@
 //! Distances on the WGS84 ellipsoid, and an upper bound for them.
 
 use crate::Fix;
-use geographiclib_rs::InverseGeodesic;
+use geographiclib_rs::{DirectGeodesic, InverseGeodesic};
 
 /// The equatorial radius of the ellipsoid in meters.
 const EQUATORIAL_RADIUS: f64 = 6_378_137.;
@@ -28,6 +28,29 @@ impl Ellipsoid {
     pub fn distance(&self, a: &Fix, b: &Fix) -> f64 {
         self.0
             .inverse(a.latitude(), a.longitude(), b.latitude(), b.longitude())
+    }
+
+    /// Returns the length of the geodesic between two fixes in meters, and its
+    /// azimuth at `a` in degrees.
+    ///
+    /// The azimuth is the direction to `b`, clockwise from north.
+    pub fn distance_and_azimuth(&self, a: &Fix, b: &Fix) -> (f64, f64) {
+        let (distance, azimuth, _, _): (f64, f64, f64, f64) =
+            self.0
+                .inverse(a.latitude(), a.longitude(), b.latitude(), b.longitude());
+        (distance, azimuth)
+    }
+
+    /// Returns the end of the geodesic with the given start, azimuth in degrees,
+    /// and length in meters.
+    ///
+    /// The result has the time of the start and the given altitude.
+    pub fn destination(&self, start: &Fix, azimuth: f64, distance: f64, altitude: i32) -> Fix {
+        let (latitude, longitude) =
+            self.0
+                .direct(start.latitude(), start.longitude(), azimuth, distance);
+        Fix::new(start.time(), latitude, longitude, altitude)
+            .expect("a geodesic has valid coordinates")
     }
 }
 
@@ -230,6 +253,21 @@ mod tests {
         let distance = ellipsoid.distance(&fix(0., 179.5, 0), &fix(0., -179.5, 0));
         let expected = ellipsoid.distance(&fix(0., 0., 0), &fix(0., 1., 0));
         assert_le!((distance - expected).abs(), 1e-6);
+    }
+
+    #[test]
+    fn destination_is_the_end_of_the_geodesic() {
+        let ellipsoid = Ellipsoid::wgs84();
+        let mut rng = Rng::new(44);
+        for _ in 0..1_000 {
+            let [a, b] = [rng.fix(), rng.fix()];
+            let (distance, azimuth) = ellipsoid.distance_and_azimuth(&a, &b);
+            assert_le!((distance - ellipsoid.distance(&a, &b)).abs(), 1e-6);
+
+            let end = ellipsoid.destination(&a, azimuth, distance, 700);
+            assert_le!(ellipsoid.distance(&end, &b), 1e-6, "{a:?} {b:?}");
+            assert_eq!(end.altitude(), 700);
+        }
     }
 
     #[track_caller]

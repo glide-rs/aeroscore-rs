@@ -12,8 +12,12 @@ mod closed;
 mod fix;
 mod free;
 mod geodesic;
+#[cfg_attr(not(test), expect(dead_code))]
+mod glide_path;
 mod optimizer;
 mod path;
+#[cfg_attr(not(test), expect(dead_code))]
+mod projection;
 mod route_set;
 mod rules;
 mod scores;
@@ -27,6 +31,7 @@ pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
     Triangle,
 };
+pub use projection::{FinalGlide, InvalidFinalGlide};
 pub use route_set::RouteSet;
 pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, SpeedScore, WeGlideScore};
 
