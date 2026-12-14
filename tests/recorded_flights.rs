@@ -81,19 +81,19 @@ const CLOSED_DISTANCES: [(&str, [f64; 2]); 15] = [
 /// These distances also come from a different algorithm.
 const LINE_DISTANCES: [(&str, [f64; 2]); 15] = [
     ("local-40km", [11_954.789, 10_924.474]),
-    ("wave-210km", [53_525.664, 29_150.677]),
+    ("wave-210km", [52_555.454, 29_150.677]),
     ("mountains-407km", [146_156.584, 117_437.303]),
     ("no-pressure-altitude-440km", [98_359.281, 67_437.875]),
     ("landout-512km", [91_608.420, 80_039.678]),
     ("slow-logger-528km", [188_676.887, 173_861.583]),
     ("altitude-rule-592km", [194_070.766, 156_496.503]),
     ("altitude-rule-709km", [188_433.960, 138_164.483]),
-    ("triangle-776km", [305_015.904, 304_406.976]),
+    ("triangle-776km", [304_408.149, 304_406.976]),
     ("thermals-1023km", [428_605.799, 417_247.069]),
-    ("wave-1189km", [951_668.035, 856_398.296]),
+    ("wave-1189km", [949_502.986, 856_398.296]),
     ("altitude-rule-1605km", [1_309_798.570, 1_291_057.395]),
     ("gps-jump-1632km", [635_325.522, 496_473.359]),
-    ("wave-2885km", [615_112.186, 455_475.144]),
+    ("wave-2885km", [559_179.860, 455_475.144]),
     ("gps-jump-6277km", [3_092_620.222, 3_048_716.030]),
 ];
 
@@ -323,7 +323,7 @@ struct WeGlide {
     triangle_km: Option<f64>,
     /// The distance of the best out-and-return.
     out_and_return_km: Option<f64>,
-    /// The distance of the longest line between two fixes.
+    /// The distance of the straight line.
     straight_line_km: Option<f64>,
     /// The distance of the best speed route with at most 2 turnpoints.
     speed_km: Option<f64>,
@@ -340,7 +340,8 @@ fn is_gps_jump(last: &Fix, fix: &Fix) -> bool {
 ///
 /// WeGlide selects the route in a flat projection, so the best route can be
 /// longer. It also removes GPS jumps, so this test does the same. For an
-/// out-and-return, it can select another finish.
+/// out-and-return, it can select another finish. Its straight lines can break
+/// the 1000 m rule, see [`DmstFreeRoute::StraightLine`].
 #[test]
 fn weglide_distances() {
     let mut table = String::from("route           WeGlide km  aeroscore km  flight\n");

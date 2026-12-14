@@ -30,8 +30,9 @@ use thiserror::Error;
 /// - A route has a start, turnpoints, and a finish. They are recorded fixes in
 ///   time order.
 /// - **1000 m rule:** The altitude of the start must be lower than the altitude
-///   of the finish plus 1000 m. It does not apply to the [lines](#lines). The
-///   [speed routes](#speed-routes) have a stricter rule.
+///   of the finish plus 1000 m. It does not apply to the
+///   [OLC Distance](#lines). The [speed routes](#speed-routes) have a stricter
+///   rule.
 /// - Distances are geodesics on the WGS84 ellipsoid. A geodesic is the shortest
 ///   line on its surface.
 ///
@@ -65,11 +66,16 @@ use thiserror::Error;
 ///
 /// ## Lines
 ///
-/// A [`Line`] has no turnpoints. Its start and its finish can have any
-/// altitude.
+/// A [`Line`] has no turnpoints.
 ///
-/// - **Straight line:** The longest line between any two fixes.
-/// - **OLC Distance:** The longest line from the first fix of the flight.
+/// - **Straight line:** The longest line between any two fixes that obeys the
+///   1000 m rule.
+/// - **OLC Distance:** The longest line from the first fix of the flight. The
+///   start and the finish can have any altitude. The [rules of the OLC] have no
+///   altitude condition for this distance, and the OLC scores flights with a
+///   larger loss.
+///
+/// [rules of the OLC]: https://www.onlinecontest.org/olc-3.0/segelflugszene/cms.html?url=rules_overview%2Fb2_en
 ///
 /// ## Speed routes
 ///
@@ -91,7 +97,8 @@ use thiserror::Error;
 /// A contest server can give a different result, for example if it uses another
 /// altitude source or selects the route in a flat projection. WeGlide can give
 /// up to approximately 2 km more for an out-and-return, because it sometimes
-/// selects a finish with a longer leg back.
+/// selects a finish with a longer leg back. It also published straight lines
+/// that break the 1000 m rule.
 ///
 /// The calculation time depends on the flight and has no fixed limit. A
 /// recorded flight of 10 hours with one fix for each second needs 0.4 to
@@ -740,12 +747,14 @@ pub struct Routes {
     ///
     /// `None` if the flight has no fixes.
     pub out_and_return: Option<OutAndReturn>,
-    /// The longest line between any two fixes.
+    /// The longest line between any two fixes that obeys the 1000 m rule.
     ///
-    /// `None` if the flight has fewer than two fixes, or if an
+    /// `None` if no line between two different fixes obeys this rule, or if an
     /// [interim](Solution::Interim) result does not have a line yet.
     pub straight_line: Option<Line>,
     /// The longest line from the first fix to any fix, as in the OLC Distance.
+    ///
+    /// The 1000 m rule does not apply to it.
     ///
     /// `None` if the flight has no fixes.
     pub olc_distance: Option<Line>,
@@ -869,8 +878,6 @@ impl OutAndReturn {
 
 /// A route without turnpoints, as described for the
 /// [lines](ContestOptimizer#lines) of [`ContestOptimizer`].
-///
-/// The 1000 m rule does not apply to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     distance: f64,
@@ -1054,9 +1061,9 @@ mod tests {
         assert_eq!(assert_some!(routes.olc_distance).distance(), 0.);
     }
 
-    /// The 1000 m rule does not permit these lines as free distance routes.
+    /// The 1000 m rule applies only to the straight line.
     #[test]
-    fn lines_with_any_altitudes() {
+    fn lines_with_large_altitude_losses() {
         let fixes = [
             fix(0., 179., 500),
             fix(0., 178., i32::MAX),
@@ -1070,7 +1077,7 @@ mod tests {
         let routes = optimizer.solve();
 
         let lines = [
-            (routes.straight_line, [1, 2], 333_958.472),
+            (routes.straight_line, [2, 3], 166_979.236),
             (routes.olc_distance, [0, 2], 222_638.982),
         ];
         for (line, expected, distance) in lines {
@@ -1080,6 +1087,24 @@ mod tests {
             assert_eq!(points.map(|point| point.fix), expected.map(|i| fixes[i]));
             assert_le!((line.distance() - distance).abs(), 0.001);
         }
+    }
+
+    #[test]
+    fn no_straight_line_without_a_valid_finish() {
+        let mut optimizer = ContestOptimizer::all();
+        optimizer.push(fix(50., 6., 2000)).unwrap();
+        optimizer.push(fix(50., 7., 1000)).unwrap();
+        assert_none!(optimizer.solve().straight_line);
+
+        // This fix is at the same place as the one before it.
+        optimizer.push(fix(50., 7., 1000)).unwrap();
+        let line = assert_some!(optimizer.solve().straight_line);
+        assert_eq!(line.distance(), 0.);
+        assert_eq!(ends(&line), [1, 2]);
+
+        optimizer.push(fix(50., 7., 1001)).unwrap();
+        let line = assert_some!(optimizer.solve().straight_line);
+        assert_eq!(ends(&line), [0, 3]);
     }
 
     #[test]

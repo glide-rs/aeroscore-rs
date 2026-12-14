@@ -57,10 +57,10 @@ A route has a start, a number of turnpoints, and a finish. All of them are
 recorded fixes in time order, and the distances are measured on the WGS84
 ellipsoid.
 
-All supported contests limit the loss of altitude between the start and the
-finish. For the free distance, the FAI triangle, and the out-and-return, the
-finish must be less than 1000 m below the start. For speed routes, it must be at
-least as high as the start.
+The contests limit the loss of altitude between the start and the finish. For
+most routes, the finish must be less than 1000 m below the start. For speed
+routes, it must be at least as high as the start. Only the OLC Distance has no
+limit.
 
 ### Free distance
 
@@ -161,9 +161,11 @@ are at most 1 m shorter than the best possible route. The same applies to the
 leg of the out-and-return from the start to the turnpoint.
 
 For 13 of the recorded flights in this repository, we compare 50 distances with
-the ones that WeGlide shows. 47 of them differ by at most 0.25 km. The largest
-difference is 1.4 km for a flight of 992 km. Our route is longer there, because
-WeGlide selects its route in a flat projection.
+the ones that WeGlide shows. 46 of them differ by at most 0.25 km. The largest
+difference is 2.0 km for a straight line of 950 km, because WeGlide did not
+apply the 1000 m limit to this line due to a bug. The next one is 1.4 km for a
+flight of 992 km. Our route is longer there, because WeGlide selected its
+route in a flat projection.
 
 The projection of the free distance is less exact. It can sometimes be some
 kilometers shorter than the best possible route.
