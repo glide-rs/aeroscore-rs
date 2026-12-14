@@ -1,47 +1,22 @@
 aeroscore
 ==============================================================================
 
-[![CI](https://github.com/glide-rs/aeroscore-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/glide-rs/aeroscore-rs/actions/workflows/ci.yml)
+`aeroscore` is a Rust library that finds the best routes of a glider flight for
+online contests such as [WeGlide], [DMSt], and [OLC].
 
-Algorithms for Glider Pilots
+[WeGlide]: https://www.weglide.org/
+[DMSt]: https://docs.weglide.org/contests/national/dmst.html
+[OLC]: https://www.onlinecontest.org/
 
-`aeroscore` finds the best free distance routes, the largest FAI triangle, the
-best out-and-return, the longest straight lines, and the best speed routes of a
-glider flight for online contests such as WeGlide and OLC. It works during the
-flight: add one GPS fix at a time, and get the current best routes after each
-fix.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.svg">
+  <img alt="The track of one flight with four routes: 1,023 km free distance, 719 km FAI triangle, 481 km out-and-return, and 286 km in the best two hours" src="docs/images/overview.svg">
+</picture>
 
-
-Features
-------------------------------------------------------------------------------
-
-- Free distance with at most 5 turnpoints (WeGlide Free, OLC Classic) and with
-  at most 3 turnpoints (DMSt)
-- The largest FAI triangle and the best out-and-return, with at most 1 km between
-  the start and the finish
-- The longest straight line between any two fixes, and the longest one from the
-  first fix (OLC Distance)
-- The best speed route of at most two hours with at most 2 turnpoints (WeGlide
-  Speed, DMSt) and with at most 3 turnpoints (Speed-OLC)
-- Raw points for WeGlide Free, DMSt flights without a declared task, OLC Plus,
-  WeGlide Speed, the DMSt speed score, and Speed-OLC
-- Distances on the WGS84 ellipsoid, with an accuracy of 1 m
-- The 1000 m rule: the start altitude is lower than the finish altitude plus
-  1000 m (not for the straight lines). For the speed routes, the finish is not
-  lower than the start.
-- A projection of the free distance for the way home: the best route if the
-  glider now flies straight home with a given glide ratio. The route can also
-  finish before the glider is too low for the 1000 m rule.
-- The largest FAI triangle and the best out-and-return that the glider can still
-  complete by flying back to their start, with the distance, the direction, and
-  the minimum altitude there
-- Calculations that can be interrupted and continued
-
-A contest server can give a different result, for example if it uses another
-altitude source or selects the route in a flat projection.
-
-The points do not include the handicap of the aircraft. Declared tasks and the
-OLC League are not supported.
+It works for complete flights and also incrementally during the flight. You add
+one GPS fix at a time and can ask for the best routes after each of them. This
+usually takes much less than a millisecond, also on a phone. The distances are
+within 1 m of the best possible route.
 
 
 Usage
@@ -51,8 +26,7 @@ Usage
 use aeroscore::{ContestOptimizer, Fix, RouteSet};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Use `ContestOptimizer::all()` for all contests
-    let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE | RouteSet::WEGLIDE_SPEED);
+    let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE);
 
     // Time in seconds, latitude and longitude in degrees, altitude in meters
     optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
@@ -61,122 +35,190 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let routes = optimizer.solve();
     if let Some(route) = &routes.free_5_turnpoints {
-        println!("{:.1} km", route.distance() / 1000.);
-        for point in route.points() {
-            println!("fix {}: {:?}", point.index, point.fix);
-        }
-    }
-    if let Some(triangle) = &routes.triangle {
-        println!("FAI triangle: {:.1} km", triangle.distance() / 1000.);
+        println!("Free distance: {:.1} km", route.distance() / 1000.);
     }
     if let Some(score) = routes.weglide() {
         println!("WeGlide Free: {:.2} points", score.points());
     }
-    if let Some(score) = routes.weglide_speed() {
-        println!("WeGlide Speed: {:.2} points", score.points());
-    }
 
     Ok(())
 }
 ```
 
-`solve()` blocks until the result is final. Use `solve_while()` to limit the
-calculation time.
+The `RouteSet` selects the routes that you need, either for a contest or one by
+one. `solve()` blocks until the result is final, `solve_while()` can stop
+earlier and returns the best routes that it knows at that time.
 
-During the flight, `project()` answers what the free distance is if the glider
-now flies home:
 
-```rust
-use aeroscore::{ContestOptimizer, FinalGlide, Fix, RouteSet};
+Routes
+------------------------------------------------------------------------------
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE);
-    optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
-    optimizer.push(Fix::new(3600, 50.75, 6.92, 1410)?)?;
+A route has a start, a number of turnpoints, and a finish. All of them are
+recorded fixes in time order, and the distances are measured on the WGS84
+ellipsoid.
 
-    // Home position, arrival altitude in meters, and glide ratio over the ground
-    let glide = FinalGlide::new(50.82, 6.18, 400, 40.)?;
-    let projected = optimizer.project(glide);
-    if let Some(route) = &projected.free_5_turnpoints {
-        println!("{:.1} km at home", route.distance() / 1000.);
-    }
-    let level_distance = projected.level_distance() / 1000.;
-    println!("{level_distance:.1} km without a loss of altitude before the glide");
+All supported contests limit the loss of altitude between the start and the
+finish. For the free distance, the FAI triangle, and the out-and-return, the
+finish must be less than 1000 m below the start. For speed routes, it must be at
+least as high as the start.
 
-    Ok(())
-}
-```
+### Free distance
 
-The arrival altitude must come from the same source as the altitudes of the
-fixes. `project_while()` limits the calculation time.
+The longest route with a limited number of turnpoints. WeGlide Free and OLC
+Classic allow 5 turnpoints, the DMSt allows 3.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/free-distance-dark.svg">
+  <img alt="The same flight with two routes: 1,023 km with 5 turnpoints and 953 km with 3 turnpoints" src="docs/images/free-distance.svg">
+</picture>
+
+### FAI triangle and out-and-return
+
+For both routes, the finish must be at most 1 km away from the start.
+
+The FAI triangle is the largest triangle between three turnpoints. Its shortest
+leg must have at least 28 % of the total distance. From 500 km, 25 % is
+sufficient if the longest leg has at most 45 %. The start does not need to be at
+a corner of the triangle.
+
+The out-and-return has one turnpoint, as far away from the start as possible.
+The distance is two times the longer leg.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/closed-routes-dark.svg">
+  <img alt="The same flight with a 403 km FAI triangle and a 307 km out-and-return. The shortest leg of the triangle has 28 % of the distance. A circle of 1 km around the start contains the finish." src="docs/images/closed-routes.svg">
+</picture>
+
+### Straight lines
+
+The longest line between any two fixes, and the longest line from the first fix
+of the flight, which the OLC calls OLC Distance.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lines-dark.svg">
+  <img alt="The same flight with a line of 383 km between two fixes and a line of 326 km from the first fix" src="docs/images/lines.svg">
+</picture>
+
+### Speed routes
+
+The longest route within two hours, with at most 2 turnpoints for WeGlide Speed
+and the DMSt League, and with at most 3 for Speed-OLC. The finish must not be
+lower than the start.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-routes-dark.svg">
+  <img alt="A speed route of 215 km with 2 turnpoints, and the altitude of the flight. The route starts at 3,323 m and finishes two hours later at 3,328 m." src="docs/images/speed-routes.svg">
+</picture>
+
+
+Contest scores
+------------------------------------------------------------------------------
+
+`aeroscore` combines these routes into the points of a contest:
+
+| Contest | Points for each kilometer |
+| --- | --- |
+| WeGlide Free | 1.0 for the free distance, plus the better one of 0.3 for the FAI triangle and 0.2 for the out-and-return |
+| DMSt without a declared task | The best one of 1.0 for the free distance, 1.4 for the FAI triangle, 1.3 for the out-and-return, and 1.3 for the straight line |
+| OLC Plus | 1.0 for the free distance, plus 0.3 for the FAI triangle, plus 0.3 for the OLC Distance |
+| WeGlide Speed, DMSt League, Speed-OLC | 0.5 for the speed route (equals the average speed over 2 hours) |
+
+The points do not include the handicap factor of the glider type.
+
+
+During the flight
+------------------------------------------------------------------------------
+
+Two calculations help with the decision where to fly next.
+
+`project()` returns the free distance that you would get if you flew home now.
+It needs the position of your home, the arrival altitude, and a glide ratio.
+With these values it also knows how far you must fly without a loss of altitude
+before you can glide home. If you would arrive too low for the 1000 m rule, the
+route can finish earlier on the way home.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/way-home-dark.svg">
+  <img alt="A flight after three hours and 15 minutes: 219 km so far, and 287 km after the flight home. A graph shows both values for the complete flight." src="docs/images/way-home.svg">
+</picture>
 
 `project_closing()` returns the largest FAI triangle and the best out-and-return
-if the glider now flies back to their start:
+that you could still complete if you flew back to their start point. It tells
+you the distance, the direction, and the altitude that you need there for the
+1000 m rule.
 
-```rust
-use aeroscore::{ContestOptimizer, Fix, RouteSet};
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/way-back-dark.svg">
+  <img alt="A flight with a closed FAI triangle of 167 km. The glider can complete one of 332 km if it flies 59 km back to the start. A graph shows both values for the complete flight." src="docs/images/way-back.svg">
+</picture>
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut optimizer = ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
-    optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
-    optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
-    optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?)?;
 
-    if let Some(triangle) = optimizer.project_closing().triangle {
-        println!("FAI triangle: {:.1} km", triangle.distance() / 1000.);
-        let distance = triangle.distance_to_start() / 1000.;
-        let bearing = triangle.bearing_to_start();
-        let altitude = triangle.min_finish_altitude();
-        println!("Fly {distance:.1} km to {bearing:.0}°, finish at {altitude} m or above");
-    }
+Precision
+------------------------------------------------------------------------------
 
-    Ok(())
-}
-```
+The free distances, the speed routes, the FAI triangle, and the straight lines
+are at most 1 m shorter than the best possible route. The same applies to the
+leg of the out-and-return from the start to the turnpoint.
 
-A finish is possible anywhere within 1 km of the start. The minimum altitude only
-comes from the 1000 m rule. It can be below the ground, and the optimizer does
-not check if the glider can arrive there at this altitude.
+For 13 of the recorded flights in this repository, we compare 50 distances with
+the ones that WeGlide shows. 47 of them differ by at most 0.25 km. The largest
+difference is 1.4 km for a flight of 992 km. Our route is longer there, because
+WeGlide selects its route in a flat projection.
 
-A `RouteSet` selects contests such as `WEGLIDE`, single routes such as
-`TRIANGLE`, or both. All other routes and scores are `None`.
+The projection of the free distance is less exact. It can sometimes be some
+kilometers shorter than the best possible route.
 
 
 Performance
 ------------------------------------------------------------------------------
 
-Recorded flights with 28,000 to 44,000 fixes need 0.4 to 2.9 seconds on an Apple
-M2 Pro. These flights are 8 to 12 hours long, with one fix for each second.
-During a flight, the calculation after a new fix usually needs less than 0.1 ms.
-The slowest measured one needed 162 ms.
+We measured the 15 recorded flights in this repository. Most of them have one
+fix for each second, and the longest one has 53,382 fixes. All route types were
+selected.
 
-The triangle and the out-and-return add at most 0.06 seconds for a recorded
-flight with up to 54,000 fixes. With a calculation after each fix, they add at
-most 0.8 seconds in total and 11 ms for one fix.
+| Calculation | | Apple M2 Pro | Galaxy S23 |
+| --- | --- | --: | --: |
+| Complete flight | median | 0.40 s | 0.54 s |
+| | slowest | 2.95 s | 4.00 s |
+| New fix | median | 0.02 ms | 0.03 ms |
+| | p99 | 0.9 ms | 1.1 ms |
+| | slowest | 24 ms | 37 ms |
+| `project()` | median | 0.03 ms | 0.04 ms |
+| | p99 | 0.1 ms | 0.2 ms |
+| | slowest | 490 ms | 560 ms |
+| `project_closing()` | median | 0.01 ms | 0.02 ms |
+| | p99 | 0.05 ms | 0.07 ms |
+| | slowest | 2 ms | 3 ms |
+| Memory incl. projections | median | 43 MB | 43 MB |
+| | largest | 103 MB | 103 MB |
 
-The speed routes add at most 0.9 seconds for a recorded flight. With a
-calculation after each fix, they add at most 11 seconds in total and 8 ms for one
-fix. An optimizer does not look for them if the `RouteSet` does not contain them.
+For a complete flight, there is one calculation after the last fix. The other
+three calculations ran after each of the 300,015 fixes. The p99 value means that
+99 % of them were at least as fast. You can repeat the measurement with
+`cargo bench --bench flight_statistics`.
 
-A smaller `RouteSet` needs less time. For the 15 recorded flights in this
-repository, with a calculation after each fix, all routes need 25 seconds in
-total. `WEGLIDE` needs 8 seconds, `OLC_PLUS` 7 seconds, and `DMST_FREE`
-11 seconds.
+If you only need some of the routes, select them with a `RouteSet`. The WeGlide
+Free routes, for example, take about a third of the time that all routes need.
 
-A projection after each fix adds at most 6 seconds in total for these recorded
-flights, and at most 12 seconds for other recorded flights with up to 54,000
-fixes. Most single projections need approximately 0.1 ms. The slowest one needed
-approximately 0.3 seconds, because the glider reached a new altitude level.
-`project_while()` can interrupt it.
+The calculation time depends on the shape of the flight and has no upper limit.
+The slowest case we know is a straight line of 15 hours with GPS noise. It can
+take an hour, because so many routes have almost the same length. Use
+`solve_while()` to stop a calculation early. The projections have the same
+option.
 
-The closed routes that the glider can still complete add at most 1.5 seconds in
-total for these recorded flights, with a calculation after each fix. Most of
-these calculations need less than 0.05 ms. The slowest one needed 2.1 ms.
+These calculations are single-threaded. For use during a flight, the threading
+overhead is usually larger than the calculation time. If you want to calculate
+multiple flights in parallel, you can use a thread pool or
+[`rayon`](https://docs.rs/rayon/).
 
-The calculation time has no fixed limit. Long generated flights with many routes
-of almost the same distance can need minutes. The worst case for the speed routes
-is a straight line with GPS noise. After two hours, each fix can need more than
-100 ms, so a calculation for a line of 15 hours can need an hour.
+
+Limitations
+------------------------------------------------------------------------------
+
+- Declared tasks and the OLC League are not supported.
+- `aeroscore` does not read IGC files and does not know when an engine runs. Use
+  one `ContestOptimizer` for each section of the flight without engine use.
+- GPS errors are not removed. A wrong fix can make a route too long.
 
 
 License
