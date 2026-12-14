@@ -29,10 +29,9 @@ use thiserror::Error;
 ///
 /// - A route has a start, turnpoints, and a finish. They are recorded fixes in
 ///   time order.
-/// - **1000 m rule:** The altitude of the start must be lower than the altitude
-///   of the finish plus 1000 m. It does not apply to the
-///   [OLC Distance](#lines). The [speed routes](#speed-routes) have a stricter
-///   rule.
+/// - **1000 m rule:** The altitude of the start must be at most 1000 m above the
+///   altitude of the finish. It does not apply to the [OLC Distance](#lines).
+///   The [speed routes](#speed-routes) have a stricter rule.
 /// - Distances are geodesics on the WGS84 ellipsoid. A geodesic is the shortest
 ///   line on its surface.
 ///
@@ -449,7 +448,7 @@ impl ContestOptimizer {
     /// assert_eq!(triangle.start().index, 0);
     /// assert_eq!(triangle.distance_to_start().round(), 51_902.);
     /// assert_eq!(triangle.bearing_to_start().round(), 332.);
-    /// assert_eq!(triangle.min_finish_altitude(), 251);
+    /// assert_eq!(triangle.min_finish_altitude(), 250);
     /// # Ok(())
     /// # }
     /// ```
@@ -1092,7 +1091,7 @@ mod tests {
     #[test]
     fn no_straight_line_without_a_valid_finish() {
         let mut optimizer = ContestOptimizer::all();
-        optimizer.push(fix(50., 6., 2000)).unwrap();
+        optimizer.push(fix(50., 6., 2001)).unwrap();
         optimizer.push(fix(50., 7., 1000)).unwrap();
         assert_none!(optimizer.solve().straight_line);
 
@@ -1316,7 +1315,7 @@ mod tests {
         [&routes.free_5_turnpoints, &routes.free_3_turnpoints].map(|route| {
             let route = assert_some!(route.as_ref());
             let [start, finish] = [0, route.points().len() - 1].map(|i| route.points()[i]);
-            assert_le!(start.fix.altitude(), finish.fix.altitude() + 999);
+            assert_le!(start.fix.altitude(), finish.fix.altitude() + 1000);
             assert!(indices(route).is_sorted_by(|a, b| a < b));
             route.distance()
         })

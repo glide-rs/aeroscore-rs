@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn straight_line() {
-        let routes = solve(&[fix(0., 0., 1999), fix(0., 1., 1000)]);
+        let routes = solve(&[fix(0., 0., 2000), fix(0., 1., 1000)]);
 
         let score = assert_some!(routes.dmst_free());
         assert_points(score.points(), 1.3 * DEGREE);
