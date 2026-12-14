@@ -4,6 +4,9 @@
 //! triangle, the best out-and-return, the longest straight lines, and the best
 //! speed routes of a flight for online contests. A [`RouteSet`] selects some of
 //! them. [`Routes`] combines them into the scores of these contests.
+//!
+//! [`ContestOptimizer::project()`] returns the best free distance routes if the
+//! glider now flies home.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -12,11 +15,9 @@ mod closed;
 mod fix;
 mod free;
 mod geodesic;
-#[cfg_attr(not(test), expect(dead_code))]
 mod glide_path;
 mod optimizer;
 mod path;
-#[cfg_attr(not(test), expect(dead_code))]
 mod projection;
 mod route_set;
 mod rules;
@@ -31,7 +32,9 @@ pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,
     Triangle,
 };
-pub use projection::{FinalGlide, InvalidFinalGlide};
+pub use projection::{
+    FinalGlide, GlidePoint, InvalidFinalGlide, ProjectedPoint, ProjectedRoute, ProjectedRoutes,
+};
 pub use route_set::RouteSet;
 pub use scores::{AreaBonus, DmstFreeRoute, DmstFreeScore, OlcPlusScore, SpeedScore, WeGlideScore};
 
