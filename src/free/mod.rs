@@ -35,6 +35,11 @@
 //! The queue waits because a later finish can give a longer route. The
 //! optimizer can then drop finishes from the queue without a search.
 //!
+//! # Projections
+//!
+//! A [`Projection`] finds the longest routes that can finish on the way home. It
+//! reads the results of this search, but it does not change them.
+//!
 //! # Lines
 //!
 //! The *straight line* is the longest path with one leg. The *OLC Distance* is
@@ -82,13 +87,16 @@
 //! fix is at most proportional to n². The calculation is slow if many routes
 //! have almost the same length, because the bounds then exclude few spans.
 
+mod projection;
 mod rows;
+mod tables;
 mod trace;
 
 use crate::path::{MAX_LEGS, Path};
 use crate::rules;
 use crate::span::Span;
 use crate::{Fix, RouteSet};
+pub use projection::Projection;
 use rows::Rows;
 use std::collections::VecDeque;
 use trace::Trace;

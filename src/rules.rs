@@ -19,6 +19,12 @@ pub fn max_start_altitude(finish: i32) -> i32 {
     finish.saturating_add(999)
 }
 
+/// Returns the lowest finish altitude in meters that the 1000 m rule permits
+/// for a start altitude in meters.
+pub fn min_finish_altitude(start: i32) -> i32 {
+    start.saturating_sub(999)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28,5 +34,8 @@ mod tests {
         assert_eq!(max_start_altitude(500), 1499);
         assert_eq!(max_start_altitude(-100), 899);
         assert_eq!(max_start_altitude(i32::MAX - 5), i32::MAX);
+
+        assert_eq!(min_finish_altitude(1499), 500);
+        assert_eq!(min_finish_altitude(i32::MIN + 5), i32::MIN);
     }
 }

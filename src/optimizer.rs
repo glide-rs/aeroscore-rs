@@ -1,7 +1,9 @@
 use crate::closed::ClosedRoutes;
-use crate::free::{FreeDistance, Turnpoints};
+use crate::free::{FreeDistance, Projection, Turnpoints};
+use crate::geodesic::Ellipsoid;
+use crate::glide_path::GlidePath;
 use crate::speed::{self, SpeedRoutes};
-use crate::{Fix, RouteSet};
+use crate::{FinalGlide, Fix, ProjectedPoint, ProjectedRoute, ProjectedRoutes, RouteSet};
 use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
@@ -124,6 +126,8 @@ pub struct ContestOptimizer {
     speed: Option<SpeedRoutes>,
     /// `true` if the last step was a part of the search for the speed routes.
     was_speed_step: bool,
+    /// `None` until the first projection.
+    projection: Option<Projection>,
 }
 
 impl ContestOptimizer {
@@ -162,6 +166,7 @@ impl ContestOptimizer {
             free: routes.intersects(free).then(|| FreeDistance::new(routes)),
             speed: routes.intersects(speed).then(|| SpeedRoutes::new(routes)),
             was_speed_step: false,
+            projection: None,
         }
     }
 
@@ -260,6 +265,128 @@ impl ContestOptimizer {
         Solution::Final(self.routes())
     }
 
+    /// Returns the best routes if the glider now flies home.
+    ///
+    /// The result contains the [free distance](Self#free-distance) routes that
+    /// the caller selected. A projected route can finish at each point of the
+    /// way home, so a route with a high start can finish before the glider is
+    /// too low. It is never shorter than the best route so far.
+    ///
+    /// This function first completes the calculation of [`solve()`](Self::solve)
+    /// and blocks until the projection is complete. The projection does not
+    /// change the results of the other functions.
+    ///
+    /// Call this function again after each new fix, with the current glide ratio
+    /// and arrival altitude. The optimizer keeps the values that do not depend
+    /// on the plan, so this is also fast if the plan changes each time.
+    ///
+    /// # Accuracy, time, and memory
+    ///
+    /// The distance is at least as long as the best route that finishes at home,
+    /// or at a point of the way home with a multiple of 100 m as its altitude,
+    /// within 1 m. If the glider arrives above the arrival altitude, the
+    /// altitude at home counts as rounded down to a multiple of 100 m. The
+    /// optimizer also finds most of the better finishes between these points. A
+    /// route can still be some kilometers shorter than the best possible one.
+    /// The result for the same fixes can thus depend on earlier projections,
+    /// because each search begins with the turnpoints of the previous one.
+    ///
+    /// A projection after each fix of a recorded flight of 10 hours needs 1 to
+    /// 12 seconds in total on a desktop computer. Most single ones need
+    /// approximately 0.1 ms, but some need 300 ms. The first projection of a long
+    /// flight can need a second. The projections add at most 35 MB for a flight
+    /// with 54,000 fixes, and usually less than 15 MB. An optimizer without
+    /// projections needs no additional time or memory.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use aeroscore::{ContestOptimizer, FinalGlide, Fix, ProjectedPoint, RouteSet};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut optimizer = ContestOptimizer::new(RouteSet::FREE_5_TURNPOINTS);
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    /// optimizer.push(Fix::new(3600, 50.75, 6.92, 1410)?)?;
+    ///
+    /// // Arrive at 400 m with a glide ratio of 40
+    /// let glide = FinalGlide::new(50.82, 6.18, 400, 40.)?;
+    /// let projected = optimizer.project(glide);
+    /// assert_eq!(projected.level_distance().round(), 12_364.);
+    ///
+    /// let route = projected.free_5_turnpoints.ok_or("the flight has no fixes")?;
+    /// assert_eq!(route.distance().round(), 105_527.);
+    /// assert!(matches!(route.points()[2], ProjectedPoint::Glide(_)));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn project(&mut self, glide: FinalGlide) -> ProjectedRoutes {
+        let (Solution::Final(routes) | Solution::Interim(routes)) =
+            self.project_while(glide, || true);
+        routes
+    }
+
+    /// Returns the best known routes of [`project()`](Self::project) when the
+    /// calculation is complete or when `keep_going` returns `false`.
+    ///
+    /// `keep_going` has the same meaning as for
+    /// [`solve_while()`](Self::solve_while). The optimizer first completes the
+    /// routes of [`solve()`](Self::solve), and then the projection.
+    ///
+    /// [Interim](Solution::Interim) routes obey all rules for this plan, but
+    /// longer routes can exist. They are not shorter than the free distance
+    /// routes that are already known.
+    ///
+    /// The next call with the same plan continues the projection. A new plan or
+    /// a new fix restarts it, but the optimizer keeps most of the completed work.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use aeroscore::{ContestOptimizer, FinalGlide, Fix, Solution};
+    /// use std::time::{Duration, Instant};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut optimizer = ContestOptimizer::all();
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    /// optimizer.push(Fix::new(3600, 50.75, 6.92, 1410)?)?;
+    ///
+    /// let glide = FinalGlide::new(50.82, 6.18, 400, 40.)?;
+    /// let deadline = Instant::now() + Duration::from_millis(20);
+    /// match optimizer.project_while(glide, || Instant::now() < deadline) {
+    ///     Solution::Final(routes) => println!("{routes:?}"),
+    ///     Solution::Interim(routes) => println!("{routes:?} or longer"),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn project_while(
+        &mut self,
+        glide: FinalGlide,
+        mut keep_going: impl FnMut() -> bool,
+    ) -> Solution<ProjectedRoutes> {
+        let routes = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
+        let has_routes = self.selected.intersects(routes) && !self.fixes.is_empty();
+        if has_routes && let Some(free) = &self.free {
+            let projection = self.projection.get_or_insert_default();
+            projection.prepare(free, glide);
+        }
+        loop {
+            let is_final = self.is_final();
+            let is_projected = self.projection.as_ref().is_none_or(Projection::is_final);
+            if is_final && is_projected {
+                return Solution::Final(self.projected_routes(glide));
+            }
+            if !keep_going() {
+                return Solution::Interim(self.projected_routes(glide));
+            }
+            if !is_final {
+                self.step();
+            } else if let (Some(free), Some(projection)) = (&self.free, &mut self.projection) {
+                projection.step(free);
+            }
+        }
+    }
+
     fn is_final(&self) -> bool {
         self.closed.as_ref().is_none_or(ClosedRoutes::is_final)
             && self.free.as_ref().is_none_or(FreeDistance::is_final)
@@ -316,6 +443,39 @@ impl ContestOptimizer {
     fn free_distance(&self, turnpoints: Turnpoints) -> Option<Route> {
         let search = self.search(&self.free, turnpoints.route())?;
         Some(self.route(search.longest(turnpoints)))
+    }
+
+    fn projected_routes(&self, glide: FinalGlide) -> ProjectedRoutes {
+        let level_distance = self.fixes.last().map_or(0., |&last| {
+            GlidePath::new(&Ellipsoid::wgs84(), last, glide).level_distance()
+        });
+        ProjectedRoutes {
+            glide,
+            level_distance,
+            free_5_turnpoints: self.projected_free_distance(Turnpoints::Five),
+            free_3_turnpoints: self.projected_free_distance(Turnpoints::Three),
+        }
+    }
+
+    fn projected_free_distance(&self, turnpoints: Turnpoints) -> Option<ProjectedRoute> {
+        let real = self.free_distance(turnpoints)?;
+        let projection = self.projection.as_ref();
+        let projected = projection.zip(self.free.as_ref());
+        let longest = projected.and_then(|(projection, free)| projection.longest(free, turnpoints));
+        let Some((distance, indices, finish)) = longest else {
+            let points = real.points.into_iter().map(ProjectedPoint::Recorded);
+            return Some(ProjectedRoute {
+                distance: real.distance,
+                points: points.collect(),
+            });
+        };
+        let Route { points, .. } = self.route((distance, indices));
+        let finish = ProjectedPoint::Glide(finish.fix.into());
+        let points = points.into_iter().map(ProjectedPoint::Recorded);
+        Some(ProjectedRoute {
+            distance,
+            points: points.chain([finish]).collect(),
+        })
     }
 
     fn speed_route(&self, turnpoints: speed::Turnpoints) -> Option<Route> {
@@ -387,16 +547,17 @@ pub struct FixOutOfOrder {
     previous: i32,
 }
 
-/// The result of [`ContestOptimizer::solve_while()`].
+/// The result of [`ContestOptimizer::solve_while()`] and
+/// [`ContestOptimizer::project_while()`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum Solution {
+pub enum Solution<R = Routes> {
     /// The best routes for all fixes so far.
-    Final(Routes),
+    Final(R),
     /// The best known routes.
     ///
     /// They obey all rules, but better routes can exist. The out-and-return can
     /// have a finish that does not give the shortest leg back.
-    Interim(Routes),
+    Interim(R),
 }
 
 /// The best routes of a flight.

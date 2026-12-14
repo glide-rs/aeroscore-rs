@@ -1,13 +1,15 @@
 //! Measures the time to find the best routes of complete flights.
 //!
-//! Each flight has three benchmarks:
+//! Each flight has four benchmarks:
 //!
 //! - *from scratch*: one calculation after the last fix
 //! - *one fix at a time*: a calculation after each fix, as during a flight
 //! - *without speed routes*: the same, but the optimizer does not look for the
 //!   speed routes
+//! - *with projections*: a projection of the free distance routes after each fix,
+//!   without all other routes
 //!
-//! All benchmarks together need approximately 14 minutes. A filter selects some
+//! All benchmarks together need approximately 20 minutes. A filter selects some
 //! of them:
 //!
 //! ```text
@@ -18,7 +20,7 @@
 //! Criterion compares each result with the previous run. It also warns that it
 //! needs more than 5 seconds for a slow flight. This warning is expected.
 
-use aeroscore::{ContestOptimizer, Fix, RouteSet, Routes};
+use aeroscore::{ContestOptimizer, FinalGlide, Fix, ProjectedRoutes, RouteSet, Routes};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::path::Path;
 
@@ -72,6 +74,22 @@ fn one_fix_at_a_time(mut optimizer: ContestOptimizer, fixes: &[Fix]) -> Routes {
     optimizer.solve()
 }
 
+/// Projects the flight back to its first position after each fix, with a glide
+/// ratio of 40.
+fn with_projections(fixes: &[Fix]) -> Option<ProjectedRoutes> {
+    let home = fixes[0];
+    let (latitude, longitude) = (home.latitude(), home.longitude());
+    let glide = FinalGlide::new(latitude, longitude, home.altitude(), 40.).unwrap();
+    let routes = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
+    let mut optimizer = ContestOptimizer::new(routes);
+    let mut projected = None;
+    for &fix in fixes {
+        optimizer.push(fix).unwrap();
+        projected = Some(optimizer.project(glide));
+    }
+    projected
+}
+
 fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
     let mut group = c.benchmark_group(name);
     // A slow flight needs some seconds for each sample.
@@ -84,6 +102,7 @@ fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
     group.bench_function("without speed routes", |b| {
         b.iter(|| one_fix_at_a_time(ContestOptimizer::new(without_speed), fixes));
     });
+    group.bench_function("with projections", |b| b.iter(|| with_projections(fixes)));
     group.finish();
 }
 

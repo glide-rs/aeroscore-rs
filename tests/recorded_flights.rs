@@ -13,11 +13,13 @@
 //! loggers write personal data into comments, also in an encoded form.
 
 use aeroscore::{
-    AreaBonus, ContestOptimizer, DmstFreeRoute, DmstFreeScore, Fix, Line as RouteLine,
-    OlcPlusScore, OutAndReturn, Route, RoutePoint, SpeedScore, Triangle, WeGlideScore,
+    AreaBonus, ContestOptimizer, DmstFreeRoute, DmstFreeScore, FinalGlide, Fix, Line as RouteLine,
+    OlcPlusScore, OutAndReturn, ProjectedPoint, ProjectedRoutes, Route, RoutePoint, RouteSet,
+    Routes, SpeedScore, Triangle, WeGlideScore,
 };
 use claims::assert_le;
 use common::{fixes, lines};
+use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use igcfile::{HValue, Line, Record};
 use insta::{assert_snapshot, glob};
 use jiff::Timestamp;
@@ -286,6 +288,23 @@ struct Metadata {
     weglide: Option<WeGlide>,
 }
 
+/// Returns the fixes in the section without engine or tow, without GPS jumps.
+fn section(path: &Path, weglide: &WeGlide) -> Vec<Fix> {
+    let section = weglide.start.as_second()..weglide.end.as_second();
+    let mut last: Option<Fix> = None;
+    fixes(&path.with_extension("igc.gz"))
+        .into_iter()
+        .filter(|fix| {
+            let is_jump = last.is_some_and(|last| is_gps_jump(&last, fix));
+            let is_used = section.contains(&fix.time().into()) && !is_jump;
+            if is_used {
+                last = Some(*fix);
+            }
+            is_used
+        })
+        .collect()
+}
+
 /// The result that WeGlide publishes for a flight.
 #[derive(Deserialize)]
 struct WeGlide {
@@ -326,20 +345,13 @@ fn is_gps_jump(last: &Fix, fix: &Fix) -> bool {
 fn weglide_distances() {
     let mut table = String::from("route           WeGlide km  aeroscore km  flight\n");
     glob!("flights/*.toml", |path| {
-        let metadata: Metadata = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        let Some(weglide) = metadata.weglide else {
+        let Some(weglide) = metadata(path).weglide else {
             return;
         };
 
-        let section = weglide.start.as_second()..weglide.end.as_second();
         let mut optimizer = ContestOptimizer::all();
-        let mut last: Option<Fix> = None;
-        for fix in fixes(&path.with_extension("igc.gz")) {
-            let is_jump = last.is_some_and(|last| is_gps_jump(&last, &fix));
-            if section.contains(&fix.time().into()) && !is_jump {
-                optimizer.push(fix).unwrap();
-                last = Some(fix);
-            }
+        for fix in section(path, &weglide) {
+            optimizer.push(fix).unwrap();
         }
 
         let name = path.file_stem().unwrap().to_str().unwrap();
@@ -372,6 +384,158 @@ fn weglide_distances() {
         }
     });
     assert_snapshot!(table);
+}
+
+/// Returns the flight back to the first position of the file, with a glide ratio
+/// of 40.
+fn glide_home(path: &Path) -> FinalGlide {
+    let home = fixes(&path.with_extension("igc.gz"))[0];
+    FinalGlide::new(home.latitude(), home.longitude(), home.altitude(), 40.).unwrap()
+}
+
+fn metadata(path: &Path) -> Metadata {
+    toml::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Returns the distances in meters of the best routes with at most 5 and at most
+/// 3 turnpoints.
+fn free_distances(fixes: &[Fix]) -> [f64; 2] {
+    let routes = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
+    let mut optimizer = ContestOptimizer::new(routes);
+    for &fix in fixes {
+        optimizer.push(fix).unwrap();
+    }
+    let routes = optimizer.solve();
+    [routes.free_5_turnpoints, routes.free_3_turnpoints].map(|route| route.unwrap().distance())
+}
+
+/// Returns the points of the way home with multiples of 100 m above the arrival
+/// altitude, and the home itself.
+///
+/// The first point is the highest one.
+fn finishes(last: Fix, glide: FinalGlide) -> Vec<Fix> {
+    let geodesic = Geodesic::wgs84();
+    let (latitude, longitude) = (last.latitude(), last.longitude());
+    let home = (glide.latitude(), glide.longitude());
+    let (length, azimuth, _, _): (f64, f64, f64, f64) =
+        geodesic.inverse(latitude, longitude, home.0, home.1);
+    let height = f64::from(last.altitude() - glide.arrival_altitude()).max(0.);
+    let level_distance = (length - height * glide.glide_ratio()).max(0.);
+    let descent = (length - level_distance) / glide.glide_ratio();
+    let final_altitude = last.altitude() - descent.ceil() as i32;
+
+    let multiples = final_altitude.div_euclid(100) + 1..=last.altitude().div_euclid(100);
+    let altitudes = multiples.rev().map(|multiple| multiple * 100);
+    altitudes
+        .chain([final_altitude.div_euclid(100) * 100])
+        .map(|altitude| {
+            let loss = f64::from(last.altitude() - altitude.max(final_altitude));
+            let distance = (level_distance + loss * glide.glide_ratio()).min(length);
+            let (latitude, longitude) = geodesic.direct(latitude, longitude, azimuth, distance);
+            Fix::new(last.time(), latitude, longitude, altitude).unwrap()
+        })
+        .collect()
+}
+
+/// Checks that projected routes obey the 1000 m rule, and that they are not
+/// shorter than the real routes of a flight with additional fixes on the way
+/// home.
+#[track_caller]
+fn assert_projected(routes: &ProjectedRoutes, fixes: &[Fix], name: &str) {
+    let finishes = finishes(fixes[fixes.len() - 1], routes.glide());
+    let expected = free_distances(&[fixes, &finishes].concat());
+    let routes = [&routes.free_5_turnpoints, &routes.free_3_turnpoints];
+    for (route, expected) in routes.into_iter().zip(expected) {
+        let route = route.as_ref().unwrap();
+        assert_le!(expected - route.distance(), LARGE_TOLERANCE, "{name}");
+        let altitude = |point: &ProjectedPoint| match point {
+            ProjectedPoint::Recorded(point) => point.fix.altitude(),
+            ProjectedPoint::Glide(point) => point.altitude(),
+        };
+        let [start, .., finish] = route.points() else {
+            panic!("{name}: a route without a finish");
+        };
+        assert_le!(altitude(start), altitude(finish) + 999, "{name}");
+    }
+}
+
+/// Projects the flight that lost more than 17 km because of the 1000 m rule.
+#[test]
+fn projections_of_a_high_start() {
+    let path = Path::new("tests/flights/thermals-1023km.toml");
+    let glide = glide_home(path);
+    let fixes = section(path, &metadata(path).weglide.unwrap());
+    let mut optimizer =
+        ContestOptimizer::new(RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS);
+    let mut table = String::from("  fix  altitude  level km  real km  projected km  finish\n");
+    for (i, &fix) in fixes.iter().enumerate() {
+        optimizer.push(fix).unwrap();
+        if i % 3_600 != 3_599 && i != fixes.len() - 1 {
+            continue;
+        }
+        let routes = optimizer.project(glide);
+        assert_projected(&routes, &fixes[..=i], &format!("fix {i}"));
+
+        let real = optimizer.solve().free_5_turnpoints.unwrap().distance() / 1000.;
+        let level_distance = routes.level_distance() / 1000.;
+        let route = routes.free_5_turnpoints.unwrap();
+        let projected = route.distance() / 1000.;
+        let finish = match route.points().last().unwrap() {
+            ProjectedPoint::Recorded(point) => format!("fix {}", point.index),
+            ProjectedPoint::Glide(point) => format!("{} m", point.altitude()),
+        };
+        let altitude = fix.altitude();
+        writeln!(
+            table,
+            "{i:5}  {altitude:6} m  {level_distance:8.1}  {real:7.2}  {projected:12.2}  {finish}"
+        )
+        .unwrap();
+    }
+    assert_snapshot!(table);
+}
+
+/// Projects each flight after each fix, and interrupts some of the projections.
+#[test]
+#[ignore = "slow, runs in a separate CI job"]
+fn projections_in_progress() {
+    glob!("flights/*.toml", |path| {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let glide = glide_home(path);
+        let fixes = match metadata(path).weglide {
+            Some(weglide) => section(path, &weglide),
+            None => fixes(&path.with_extension("igc.gz")),
+        };
+        let selected = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
+        let [mut live, mut without_projections] = [0; 2].map(|_| ContestOptimizer::new(selected));
+        for (i, &fix) in fixes.iter().enumerate() {
+            live.push(fix).unwrap();
+            without_projections.push(fix).unwrap();
+            without_projections.solve();
+            let mut steps = 0..500;
+            live.project_while(glide, || i % 10 != 0 || steps.next().is_some());
+            if i % 5_000 == 4_999 || i == fixes.len() - 1 {
+                let name = format!("{name}: fix {i}");
+                let routes = live.project(glide);
+                assert_projected(&routes, &fixes[..=i], &name);
+
+                let mut scratch = ContestOptimizer::new(selected);
+                for &fix in &fixes[..=i] {
+                    scratch.push(fix).unwrap();
+                }
+                assert_projected(&scratch.project(glide), &fixes[..=i], &name);
+            }
+        }
+        // An interrupted search for real routes can select another one of
+        // several routes with almost the same length.
+        let [live, expected] = [live.solve(), without_projections.solve()];
+        let distances = |routes: Routes| {
+            [routes.free_5_turnpoints, routes.free_3_turnpoints]
+                .map(|route| route.unwrap().distance())
+        };
+        for (distance, expected) in distances(live).into_iter().zip(distances(expected)) {
+            assert_le!((distance - expected).abs(), TOLERANCE, "{name}");
+        }
+    });
 }
 
 fn has_personal_data(record: &Record) -> bool {

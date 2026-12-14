@@ -73,7 +73,10 @@ impl Trace {
         self.track.push(track);
     }
 
-    #[cfg(test)]
+    pub fn ellipsoid(&self) -> &Ellipsoid {
+        &self.ellipsoid
+    }
+
     pub fn fixes(&self) -> &[Fix] {
         &self.fixes
     }
