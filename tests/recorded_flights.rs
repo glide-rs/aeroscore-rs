@@ -561,13 +561,15 @@ fn closing_distances(optimizer: &mut ContestOptimizer) -> [f64; 2] {
 /// Projects the closed routes of each flight after each fix, and interrupts some
 /// of the projections.
 ///
-/// The expected triangle is the one of a flight with a high finish at the first
-/// fix, which permits all triangles. The expected leg is the straight line.
+/// The expected routes come from a flight without altitude differences. The
+/// expected triangle is the one after a finish at the first fix, which permits
+/// all triangles. The expected leg is the straight line.
 #[test]
 #[ignore = "slow, runs in a separate CI job"]
 fn closing_routes_in_progress() {
     glob!("flights/*.igc.gz", |path| {
         let fixes = fixes(path);
+        let level = |fix: Fix| Fix::new(0, fix.latitude(), fix.longitude(), 0).unwrap();
         let optimizer = || ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
         let [mut live, mut without_projections] = [0; 2].map(|_| optimizer());
         for (i, &fix) in fixes.iter().enumerate() {
@@ -585,12 +587,10 @@ fn closing_routes_in_progress() {
             let mut complete = ContestOptimizer::new(routes);
             for &fix in &fixes[..=i] {
                 scratch.push(fix).unwrap();
-                complete.push(fix).unwrap();
+                complete.push(level(fix)).unwrap();
             }
             let line = complete.solve().straight_line.unwrap().distance();
-            let (latitude, longitude) = (fixes[0].latitude(), fixes[0].longitude());
-            let finish = Fix::new(fix.time(), latitude, longitude, i32::MAX).unwrap();
-            complete.push(finish).unwrap();
+            complete.push(level(fixes[0])).unwrap();
             let triangle = complete.solve().triangle;
             let expected = triangle.as_ref().map_or(0., Triangle::distance);
             for optimizer in [&mut live, &mut scratch] {
