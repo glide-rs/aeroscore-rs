@@ -23,8 +23,8 @@
 //!    a ceiling. The prefix with four legs is also the longest path with three
 //!    turnpoints. Another search looks for a path with six legs that is longer
 //!    than the longest known route.
-//! 2. If such a path with four or six legs is valid, it is the longest route to
-//!    this finish. No ceiling can give a longer route.
+//! 2. If such a path with one, four, or six legs is valid, it is the longest
+//!    route to this finish. No ceiling can give a longer route.
 //! 3. Otherwise, put the finish into the *queue* if a route to it can be longer
 //!    than the longest known route.
 //! 4. When all new fixes have their prefixes, search for a route to each finish
@@ -42,10 +42,12 @@
 //!
 //! # Lines
 //!
-//! The *straight line* is the longest path with one leg. The *OLC Distance* is
-//! the longest one that starts at the first fix. The 1000 m rule does not apply
-//! to them. Neither needs its own search: step 1 measures the distance from the
-//! first fix to each new one, and finds the longest prefix with one leg.
+//! The *straight line* is the longest route with one leg between two different
+//! fixes. It comes from the same steps as the routes with turnpoints.
+//!
+//! The *OLC Distance* is the longest path with one leg that starts at the first
+//! fix. The 1000 m rule does not apply to it. It needs no search, because step 1
+//! measures the distance from the first fix to each new one.
 //!
 //! # Selection
 //!
@@ -77,9 +79,9 @@
 //! than the longest one, plus rounding errors. If several routes are inside
 //! this tolerance, the result can be any of them.
 //!
-//! The straight line is at most [`SEARCH_TOLERANCE`] shorter than the longest
-//! one, because each finish has its own search. The OLC Distance uses all
-//! distances from the first fix, so it has only rounding errors.
+//! The straight line has one leg, so it is at most 0.8 mm shorter than the
+//! longest one. The OLC Distance uses all distances from the first fix, so it
+//! has only rounding errors.
 //!
 //! # Cost
 //!
@@ -142,6 +144,8 @@ const SEARCH_OVERLAP: f64 = 0.01;
 pub enum Turnpoints {
     Five,
     Three,
+    /// The route is the [straight line](self#lines).
+    Zero,
 }
 
 impl Turnpoints {
@@ -149,6 +153,7 @@ impl Turnpoints {
         match self {
             Self::Five => MAX_LEGS,
             Self::Three => 4,
+            Self::Zero => 1,
         }
     }
 
@@ -156,6 +161,7 @@ impl Turnpoints {
         match self {
             Self::Five => RouteSet::FREE_5_TURNPOINTS,
             Self::Three => RouteSet::FREE_3_TURNPOINTS,
+            Self::Zero => RouteSet::STRAIGHT_LINE,
         }
     }
 }
@@ -198,9 +204,10 @@ pub struct FreeDistance {
     unused: Vec<Vec<Candidate>>,
 
     /// The longest known route for each variant of [`Turnpoints`].
-    longest: [Path; 2],
-    /// The longest known path with one leg between two different fixes.
-    straight_line: Option<Path>,
+    ///
+    /// The length of the straight line is [`NO_PATH`] until there is a valid
+    /// one.
+    longest: [Path; 3],
     /// The longest known path with one leg that starts at the first fix.
     olc_distance: Path,
 }
@@ -327,6 +334,8 @@ impl Search {
 impl FreeDistance {
     /// The results for routes that are not in `selected` are not correct.
     pub fn new(selected: RouteSet) -> Self {
+        let mut no_line = Path::at(0);
+        no_line.length = NO_PATH;
         Self {
             selected,
             trace: Trace::new(),
@@ -340,8 +349,7 @@ impl FreeDistance {
             rows: Rows::default(),
             searches_before_row: None,
             unused: Vec::new(),
-            longest: [Path::at(0); 2],
-            straight_line: None,
+            longest: [Path::at(0), Path::at(0), no_line],
             olc_distance: Path::at(0),
         }
     }
@@ -379,11 +387,11 @@ impl FreeDistance {
     /// Returns the length in meters, the start, and the finish of the longest
     /// known straight line.
     ///
-    /// The start and the finish are different fixes, also before the
-    /// calculation is complete.
+    /// The line obeys the 1000 m rule, and the start and the finish are
+    /// different fixes, also before the calculation is complete.
     pub fn straight_line(&self) -> Option<(f64, [usize; 2])> {
-        let line = self.straight_line?;
-        Some((line.length, [line.start(), line.second()]))
+        let line = self.longest[Turnpoints::Zero as usize];
+        (line.length > NO_PATH).then(|| (line.length, [line.start(), line.second()]))
     }
 
     /// Returns the length in meters, the start, and the finish of the longest
@@ -431,9 +439,10 @@ impl FreeDistance {
                 }
             }
             Task::FindRoutes => {
-                self.offer_straight_line(self.prefix(fix, 1).path);
-                let legs = Turnpoints::Three.legs();
-                self.consider(fix, Turnpoints::Three, self.prefix(fix, legs).path);
+                for turnpoints in [Turnpoints::Zero, Turnpoints::Three] {
+                    let path = self.prefix(fix, turnpoints.legs()).path;
+                    self.consider(fix, turnpoints, path);
+                }
                 if self.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
                     let length = self.longest[Turnpoints::Five as usize].length;
                     self.start_search(fix, MAX_LEGS, NO_CEILING, length);
@@ -480,7 +489,6 @@ impl FreeDistance {
 
         if fix > 0 {
             let line = self.prefix(fix, 1).path;
-            self.offer_straight_line(line);
             if line.length > self.olc_distance.length {
                 self.olc_distance = line;
             }
@@ -494,18 +502,11 @@ impl FreeDistance {
         }
         let start = self.earliest_start;
         let distance = self.trace.cached_distance(start, fix);
-        for turnpoints in [Turnpoints::Three, Turnpoints::Five] {
+        for turnpoints in [Turnpoints::Zero, Turnpoints::Three, Turnpoints::Five] {
             let path = Path::at(start).extend(turnpoints.legs() - 1, fix, distance);
             self.consider(fix, turnpoints, path);
         }
         false
-    }
-
-    fn offer_straight_line(&mut self, line: Path) {
-        let is_longer = |longest: Path| line.length > longest.length;
-        if self.straight_line.is_none_or(is_longer) {
-            self.straight_line = Some(line);
-        }
     }
 
     /// Stores the longest path to a finish if it is valid and if its number of
@@ -542,7 +543,13 @@ impl FreeDistance {
 
     /// Stores a route if it is longer than the longest known one.
     fn improve(&mut self, turnpoints: Turnpoints, path: Path) {
-        let [five, three] = &mut self.longest;
+        let [five, three, straight_line] = &mut self.longest;
+        if turnpoints == Turnpoints::Zero {
+            if path.length > straight_line.length && path.start() != path.second() {
+                *straight_line = path;
+            }
+            return;
+        }
         if turnpoints == Turnpoints::Three && path.length > three.length {
             *three = path;
         }

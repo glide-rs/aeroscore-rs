@@ -199,11 +199,12 @@ pub enum DmstFreeRoute {
     Triangle(Triangle),
     /// The best out-and-return, with 1.3 points for each kilometer.
     OutAndReturn(OutAndReturn),
-    /// The longest line between any two fixes, with 1.3 points for each
-    /// kilometer.
+    /// The longest line between any two fixes that obeys the 1000 m rule, with
+    /// 1.3 points for each kilometer.
     ///
-    /// The 1000 m rule does not apply to it. This agrees with the results of
-    /// WeGlide, but the text of the DMSt rules has no such exception.
+    /// WeGlide did not apply this rule to the line because of a bug, and it does
+    /// not correct the results of older flights. These results can thus have
+    /// more points.
     StraightLine(Line),
 }
 
@@ -256,6 +257,8 @@ impl OlcPlusScore {
     }
 
     /// Returns the longest line from the first fix.
+    ///
+    /// The 1000 m rule does not apply to it.
     pub fn olc_distance(&self) -> &Line {
         &self.olc_distance
     }
@@ -475,15 +478,22 @@ mod tests {
         assert_matches!(score.route(), DmstFreeRoute::FreeDistance(_));
     }
 
-    /// The 1000 m rule permits no other route.
     #[test]
-    fn straight_line_with_a_large_altitude_loss() {
-        let routes = solve(&[fix(0., 0., 3000), fix(0., 1., 1000)]);
+    fn straight_line() {
+        let routes = solve(&[fix(0., 0., 1999), fix(0., 1., 1000)]);
 
-        assert_eq!(assert_some!(routes.weglide()).points(), 0.);
         let score = assert_some!(routes.dmst_free());
         assert_points(score.points(), 1.3 * DEGREE);
         assert_matches!(score.route(), DmstFreeRoute::StraightLine(_));
+    }
+
+    /// The 1000 m rule permits only the OLC Distance.
+    #[test]
+    fn large_altitude_loss() {
+        let routes = solve(&[fix(0., 0., 3000), fix(0., 1., 1000)]);
+
+        assert_eq!(assert_some!(routes.weglide()).points(), 0.);
+        assert_eq!(assert_some!(routes.dmst_free()).points(), 0.);
         assert_points(assert_some!(routes.olc_plus()).points(), 0.3 * DEGREE);
     }
 }

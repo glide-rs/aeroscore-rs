@@ -10,6 +10,11 @@ use claims::{assert_ge, assert_le, assert_lt};
 /// The searches can lose 2.8 mm, and jumps over the globe add rounding errors.
 const TOLERANCE: f64 = 0.005;
 
+/// The largest permitted error of the straight line in meters.
+///
+/// The searches for one leg can lose 0.8 mm.
+const LINE_TOLERANCE: f64 = 2. * SEARCH_TOLERANCE + 1e-6;
+
 /// Checks both routes against the rules and the brute-force solver.
 #[track_caller]
 fn assert_longest(optimizer: &FreeDistance, oracle: &Oracle, name: &str) {
@@ -62,13 +67,13 @@ fn assert_valid_lines(optimizer: &FreeDistance) -> [f64; 2] {
     assert_eq!(olc_distance.1[0], 0);
     let olc_length = assert_length(olc_distance);
     let Some(straight_line) = optimizer.straight_line() else {
-        assert_eq!(olc_length, 0.);
-        return [0.; 2];
+        return [0., olc_length];
     };
     let (_, [start, finish]) = straight_line;
     assert_lt!(start, finish);
     let straight_length = assert_length(straight_line);
-    assert_ge!(straight_length, olc_length);
+    let [start, finish] = [start, finish].map(|i| fixes[i].altitude());
+    assert!(start < finish + 1000);
     [straight_length, olc_length]
 }
 
@@ -95,7 +100,9 @@ fn check_with_tuning(name: &str, fixes: &[Fix], tuning: fn() -> Tuning) {
         live.push(fix);
         solve(&mut live);
         assert_longest(&live, &oracle, name);
-        assert_valid_lines(&live);
+        let [length, _] = assert_valid_lines(&live);
+        let expected = oracle.longest_length(live.trace.len(), 1);
+        assert_le!((length - expected).abs(), LINE_TOLERANCE, "{name}");
         complete.push(fix);
     }
     solve(&mut complete);
@@ -107,7 +114,7 @@ fn check_with_tuning(name: &str, fixes: &[Fix], tuning: fn() -> Tuning) {
 #[track_caller]
 fn assert_same_lines(a: &FreeDistance, b: &FreeDistance, name: &str) {
     let [a, b] = [a, b].map(assert_valid_lines);
-    assert_le!((a[0] - b[0]).abs(), SEARCH_TOLERANCE + 1e-6, "{name}");
+    assert_le!((a[0] - b[0]).abs(), LINE_TOLERANCE, "{name}");
     assert_eq!(a[1], b[1], "{name}");
 }
 
@@ -159,7 +166,7 @@ fn small_improvements_of_the_straight_line() {
         solve(&mut optimizer);
         let [length, _] = assert_valid_lines(&optimizer);
         let expected = Ellipsoid::wgs84().distance(&fixes[1], &finish);
-        assert_le!((length - expected).abs(), SEARCH_TOLERANCE + 1e-6);
+        assert_le!((length - expected).abs(), LINE_TOLERANCE);
     }
 }
 

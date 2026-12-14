@@ -107,11 +107,16 @@ fn assert_valid(closing: &ClosingRoutes, fixes: &[Fix], name: &str) {
         assert_le!(difference.abs(), LEG_TOLERANCE, "{name}");
     }
 
-    // A finish at the first fix with the greatest altitude permits all
-    // triangles. The straight line can have any altitudes, so it is the longest
-    // leg between a start and a turnpoint.
-    let all = solve_with_finish(fixes, fixes[0], i32::MAX);
-    let lines = optimizer(RouteSet::STRAIGHT_LINE, fixes).solve();
+    // Without altitude differences, a finish at the first fix permits all
+    // triangles, and the straight line is the longest leg between a start and a
+    // turnpoint.
+    let level = fixes.iter().map(|fix| {
+        let (latitude, longitude) = (fix.latitude(), fix.longitude());
+        Fix::new(fix.time(), latitude, longitude, 0).unwrap()
+    });
+    let level: Vec<_> = level.collect();
+    let all = solve_with_finish(&level, level[0], 0);
+    let lines = optimizer(RouteSet::STRAIGHT_LINE, &level).solve();
     let line = lines.straight_line.map_or(0., |line| line.distance());
     let expected = [perimeter(&all), line];
     assert_same_distances(distances(closing, &real), expected, name);
