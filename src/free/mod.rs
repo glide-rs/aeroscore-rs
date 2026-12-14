@@ -83,6 +83,8 @@
 //! have almost the same length, because the bounds then exclude few spans.
 
 mod rows;
+#[expect(dead_code)]
+mod tables;
 mod trace;
 
 use crate::path::{MAX_LEGS, Path};
