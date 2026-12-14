@@ -57,6 +57,9 @@
 //! New fixes wait until the active searches are complete, so the tree and the
 //! windows do not change during a search.
 //!
+//! The [`open`] module uses the same tree and the same searches for the routes
+//! that the glider can still complete.
+//!
 //! # Accuracy
 //!
 //! The outbound leg is the longest one, except for rounding errors. The search
@@ -77,6 +80,7 @@
 //! need time proportional to n³. Recorded flights, long waits, and repeated
 //! circles usually need some microseconds.
 
+mod open;
 mod out_and_return;
 #[cfg(test)]
 mod tests;
@@ -91,8 +95,19 @@ use tree::{NodeId, Tree};
 
 /// Finds the largest FAI triangle and the best out-and-return.
 pub struct ClosedRoutes {
-    selected: RouteSet,
     tree: Tree,
+    /// The number of fixes at the last update of the [center](Tree#center).
+    centered_fixes: u32,
+    search: Search,
+    /// The search for the [open] routes.
+    open: Search,
+    /// The number of fixes at the start of the last search for the open routes.
+    open_fixes: u32,
+}
+
+/// The state of the searches in a [`Tree`].
+struct Search {
+    selected: RouteSet,
     stage: Stage,
     /// The windows that are not a part of another window, in time order.
     ///
@@ -126,8 +141,6 @@ pub struct ClosedRoutes {
     /// They need more time than the other ones, and they help only if the
     /// flight repeats small circles.
     use_radius: bool,
-    /// The number of fixes at the last update of the center.
-    centered_fixes: u32,
 }
 
 /// The part of the calculation that is in progress.
@@ -142,6 +155,13 @@ enum Stage {
     SearchNewWindow {
         window: Window,
         /// The part of the window without new triangles.
+        settled: Window,
+    },
+    /// Searches the [open] routes that the last fixes make possible.
+    SearchOpenRoutes {
+        /// All fixes at the start of the search.
+        window: Window,
+        /// The part of the window without new routes.
         settled: Window,
     },
 }
@@ -201,19 +221,11 @@ impl ClosedRoutes {
     /// The results for routes that are not in `selected` are not correct.
     pub fn new(selected: RouteSet) -> Self {
         Self {
-            selected,
             tree: Tree::new(),
-            stage: Stage::IndexFixes,
-            windows: Vec::new(),
-            pairs: Vec::new(),
-            longest_step: 0.,
-            out_and_return: OutAndReturn::default(),
-            triples: Vec::new(),
-            best_triples: BinaryHeap::new(),
-            perimeter: 0.,
-            triangle: None,
-            use_radius: true,
             centered_fixes: 0,
+            search: Search::new(selected),
+            open: Search::new(selected),
+            open_fixes: 0,
         }
     }
 
@@ -226,14 +238,12 @@ impl ClosedRoutes {
 
     /// Returns `true` if the calculation is complete for all fixes.
     pub fn is_final(&self) -> bool {
-        let is_searching = match self.stage {
-            Stage::IndexFixes => !self.tree.fixes().is_empty(),
-            Stage::FindFinishes { .. } => true,
-            Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => {
-                !self.pairs.is_empty() || !self.triples.is_empty() || !self.best_triples.is_empty()
-            }
+        let is_idle = match self.search.stage {
+            Stage::IndexFixes => self.tree.fixes().is_empty(),
+            Stage::FindFinishes { .. } => false,
+            _ => self.search.is_idle(),
         };
-        !is_searching && self.tree.is_complete()
+        is_idle && self.tree.is_complete()
     }
 
     /// Returns the perimeter in meters of the largest known triangle, and the
@@ -241,8 +251,8 @@ impl ClosedRoutes {
     ///
     /// Also before the calculation is complete, the triangle obeys all rules.
     pub fn triangle(&self) -> Option<(f64, [usize; 5])> {
-        let triangle = self.triangle?;
-        Some((self.perimeter, triangle.map(|fix| fix as usize)))
+        let triangle = self.search.triangle?;
+        Some((self.search.perimeter, triangle.map(|fix| fix as usize)))
     }
 
     /// Returns the distance in meters of the best known out-and-return, and the
@@ -252,7 +262,7 @@ impl ClosedRoutes {
     /// a finish with a shorter return leg can exist. There must be at least one
     /// fix.
     pub fn out_and_return(&self) -> (f64, [usize; 3]) {
-        let route = &self.out_and_return;
+        let route = &self.search.out_and_return;
         (route.distance(), route.fixes.map(|fix| fix as usize))
     }
 
@@ -260,23 +270,20 @@ impl ClosedRoutes {
     ///
     /// The calculation must not be [final](Self::is_final).
     pub fn step(&mut self) {
-        if let Some(pair) = self.pairs.pop() {
-            self.examine_pair(pair);
-        } else if let Some(triple) = self.triples.pop().or_else(|| self.best_triples.pop()) {
-            self.examine_triple(triple);
-        } else {
-            match self.stage {
-                Stage::IndexFixes if !self.tree.is_complete() => {
-                    self.tree.index_next_fix();
-                }
-                Stage::IndexFixes => self.stage = Stage::FindFinishes { start: 0 },
-                Stage::FindFinishes { start } if start < self.tree.len() => {
-                    self.find_finish(start);
-                    self.stage = Stage::FindFinishes { start: start + 1 };
-                }
-                Stage::FindFinishes { .. } => self.search_all_windows(),
-                Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => self.add_fix(),
+        if self.search.examine_next(&self.tree) {
+            return;
+        }
+        match self.search.stage {
+            Stage::IndexFixes if !self.tree.is_complete() => {
+                self.tree.index_next_fix();
             }
+            Stage::IndexFixes => self.search.stage = Stage::FindFinishes { start: 0 },
+            Stage::FindFinishes { start } if start < self.tree.len() => {
+                self.find_finish(start);
+                self.search.stage = Stage::FindFinishes { start: start + 1 };
+            }
+            Stage::FindFinishes { .. } => self.search_all_windows(),
+            _ => self.add_fix(),
         }
     }
 
@@ -284,33 +291,35 @@ impl ClosedRoutes {
     fn find_finish(&mut self, start: u32) {
         let finish = self.tree.latest_finish(start);
         self.tree.set_last_finish(start, finish);
-        if self.windows.last().is_none_or(|last| last.finish < finish) {
-            self.windows.push(Window { start, finish });
+        let windows = &mut self.search.windows;
+        if windows.last().is_none_or(|last| last.finish < finish) {
+            windows.push(Window { start, finish });
         }
         if start > 0 {
             let [previous, fix] = [start - 1, start].map(|fix| self.tree.leaf(fix));
             let [_, step] = previous.distances(fix);
-            self.longest_step = self.longest_step.max(step);
+            self.search.longest_step = self.search.longest_step.max(step);
         }
     }
 
     fn search_all_windows(&mut self) {
-        self.stage = Stage::SearchAllWindows;
+        self.search.stage = Stage::SearchAllWindows;
         self.tree.update_branches();
 
-        let longest_window = self.windows.iter().max_by_key(|window| window.len());
+        let longest_window = self.search.windows.iter().max_by_key(|window| window.len());
         if let Some(&window) = longest_window {
             self.move_center(window);
             let root = self.tree.root();
-            if self.selected.contains(RouteSet::TRIANGLE) {
-                self.best_triples.push(Candidate::unbounded([root; 3]));
+            let search = &mut self.search;
+            if search.selected.contains(RouteSet::TRIANGLE) {
+                search.best_triples.push(Candidate::unbounded([root; 3]));
             }
-            if self.selected.contains(RouteSet::OUT_AND_RETURN) {
-                self.pairs.push(Candidate::unbounded([root; 2]));
+            if search.selected.contains(RouteSet::OUT_AND_RETURN) {
+                search.pairs.push(Candidate::unbounded([root; 2]));
                 // The search examines this pair first. It usually finds a long
                 // outbound leg, which then excludes many other pairs.
                 let start = NodeId::leaf(window.start);
-                self.pairs.push(Candidate::unbounded([start, root]));
+                search.pairs.push(Candidate::unbounded([start, root]));
             }
         }
     }
@@ -320,21 +329,66 @@ impl ClosedRoutes {
     fn add_fix(&mut self) {
         let finish = self.tree.index_next_fix();
         let start = self.tree.earliest_start(finish);
-        self.update_finish(finish);
+        let search = &mut self.search;
+        search.update_finish(&self.tree, finish);
 
         let window = Window { start, finish };
         let settled = if start < finish {
-            if self.selected.contains(RouteSet::OUT_AND_RETURN) {
-                self.pairs.push(Candidate::unbounded([self.tree.root(); 2]));
+            if search.selected.contains(RouteSet::OUT_AND_RETURN) {
+                let root = self.tree.root();
+                search.pairs.push(Candidate::unbounded([root; 2]));
             }
-            self.add_window(window)
+            search.add_window(window)
         } else {
             window
         };
-        self.stage = Stage::SearchNewWindow { window, settled };
+        search.stage = Stage::SearchNewWindow { window, settled };
         if window.len() >= 3 {
             self.search_triangles(window, settled);
         }
+    }
+
+    /// Moves the center to the middle of a window.
+    fn move_center(&mut self, window: Window) {
+        self.tree.move_center(window.start, window.finish);
+        self.centered_fixes = self.tree.len();
+    }
+}
+
+impl Search {
+    fn new(selected: RouteSet) -> Self {
+        Self {
+            selected,
+            stage: Stage::IndexFixes,
+            windows: Vec::new(),
+            pairs: Vec::new(),
+            longest_step: 0.,
+            out_and_return: OutAndReturn::default(),
+            triples: Vec::new(),
+            best_triples: BinaryHeap::new(),
+            perimeter: 0.,
+            triangle: None,
+            use_radius: true,
+        }
+    }
+
+    /// Returns `true` if there is nothing left to examine.
+    fn is_idle(&self) -> bool {
+        self.pairs.is_empty() && self.triples.is_empty() && self.best_triples.is_empty()
+    }
+
+    /// Examines the next candidate.
+    ///
+    /// Returns `false` if the search is [idle](Self::is_idle).
+    fn examine_next(&mut self, tree: &Tree) -> bool {
+        if let Some(pair) = self.pairs.pop() {
+            self.examine_pair(tree, pair);
+        } else if let Some(triple) = self.triples.pop().or_else(|| self.best_triples.pop()) {
+            self.examine_triple(tree, triple);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// Adds a window to the list, and removes the older windows that are a part
@@ -362,11 +416,5 @@ impl ClosedRoutes {
         }
         self.windows.push(window);
         overlap
-    }
-
-    /// Moves the center to the middle of a window.
-    fn move_center(&mut self, window: Window) {
-        self.tree.move_center(window.start, window.finish);
-        self.centered_fixes = self.tree.len();
     }
 }

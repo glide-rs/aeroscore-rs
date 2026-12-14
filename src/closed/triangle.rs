@@ -1,7 +1,7 @@
 //! The search for the largest FAI triangle.
 
-use super::tree::{Node, NodeId};
-use super::{Candidate, ClosedRoutes, Stage, Window};
+use super::tree::{Node, NodeId, Tree};
+use super::{Candidate, ClosedRoutes, Search, Stage, Window};
 use crate::RouteSet;
 
 /// The possible gain in meters that the search ignores.
@@ -12,15 +12,15 @@ pub const SEARCH_TOLERANCE: f64 = 0.9;
 
 /// The perimeter in meters from which the bounds from the center are not worth
 /// their time.
-const MIN_REMOTE_PERIMETER: f64 = 70_000.;
+pub const MIN_REMOTE_PERIMETER: f64 = 70_000.;
 
 /// The largest number of turnpoints outside the settled window for which the
 /// search starts with each of them separately.
 const MAX_SEPARATE_TURNPOINTS: u32 = 32;
 
-/// The largest number of triples in [`ClosedRoutes::best_triples`].
+/// The largest number of triples in [`Search::best_triples`].
 ///
-/// All further triples go to [`ClosedRoutes::triples`]. The limit has an effect
+/// All further triples go to [`Search::triples`]. The limit has an effect
 /// on time and memory, but not on the result.
 const MAX_BEST_TRIPLES: usize = 2048;
 
@@ -114,25 +114,11 @@ impl ClosedRoutes {
     /// out-and-return uses it too, so this occurs for each selection.
     pub(super) fn search_triangles(&mut self, window: Window, settled: Window) {
         let new_fixes = window.len() - settled.len();
-        self.use_radius = self.perimeter < MIN_REMOTE_PERIMETER;
-        if self.use_radius && self.needs_new_center(new_fixes) {
+        self.search.use_radius = self.search.perimeter < MIN_REMOTE_PERIMETER;
+        if self.search.use_radius && self.needs_new_center(new_fixes) {
             self.move_center(window);
         }
-        if !self.selected.contains(RouteSet::TRIANGLE) {
-            return;
-        }
-
-        let root = self.tree.root();
-        if new_fixes > MAX_SEPARATE_TURNPOINTS {
-            self.best_triples.push(Candidate::unbounded([root; 3]));
-            return;
-        }
-        let before = window.start..settled.start;
-        let after = settled.finish + 1..=window.finish;
-        let triples = before
-            .chain(after)
-            .map(|fix| Candidate::unbounded([NodeId::leaf(fix), root, root]));
-        self.triples.extend(triples);
+        self.search.add_triples(&self.tree, window, settled);
     }
 
     /// Returns `true` if the current center is probably far from the middle of
@@ -147,6 +133,29 @@ impl ClosedRoutes {
         let is_outdated = 4 * last > 5 * self.centered_fixes || last > self.centered_fixes + 768;
         last >= 2 * self.centered_fixes || (is_large_change && is_outdated)
     }
+}
+
+impl Search {
+    /// Adds the triples for the triangles in a new window that are not in the
+    /// settled part of it.
+    pub(super) fn add_triples(&mut self, tree: &Tree, window: Window, settled: Window) {
+        if !self.selected.contains(RouteSet::TRIANGLE) {
+            return;
+        }
+
+        let new_fixes = window.len() - settled.len();
+        let root = tree.root();
+        if new_fixes > MAX_SEPARATE_TURNPOINTS {
+            self.best_triples.push(Candidate::unbounded([root; 3]));
+            return;
+        }
+        let before = window.start..settled.start;
+        let after = settled.finish + 1..=window.finish;
+        let triples = before
+            .chain(after)
+            .map(|fix| Candidate::unbounded([NodeId::leaf(fix), root, root]));
+        self.triples.extend(triples);
+    }
 
     /// Returns the perimeter in meters that the bound of a triple must exceed.
     fn required_perimeter(&self) -> f64 {
@@ -157,18 +166,18 @@ impl ClosedRoutes {
     ///
     /// The nodes have no order. A triangle has the same perimeter and shape for
     /// each order of its turnpoints, so the search sorts them at the end.
-    pub(super) fn examine_triple(&mut self, triple: Candidate<3>) {
+    pub(super) fn examine_triple(&mut self, tree: &Tree, triple: Candidate<3>) {
         if triple.bound <= self.required_perimeter() {
             return;
         }
-        let nodes = triple.nodes.map(|id| self.tree.node(id));
+        let nodes = triple.nodes.map(|id| tree.node(id));
         let widest = nodes
             .iter()
             .zip(triple.nodes)
             .filter(|(node, _)| !node.is_leaf())
             .max_by(|(a, _), (b, _)| a.width().total_cmp(&b.width()));
         let Some((node, id)) = widest else {
-            self.offer_triangle(nodes.map(|node| node.first));
+            self.offer_triangle(tree, nodes.map(|node| node.first));
             return;
         };
 
@@ -181,11 +190,11 @@ impl ClosedRoutes {
         let mut part = triple
             .nodes
             .map(|node| if node == id { left } else { node });
-        self.add_triple(part, can_queue);
+        self.add_triple(tree, part, can_queue);
         for (i, node) in triple.nodes.into_iter().enumerate() {
             if node == id {
                 part[i] = right;
-                self.add_triple(part, can_queue);
+                self.add_triple(tree, part, can_queue);
             }
         }
         // The search examines the last triple first.
@@ -195,8 +204,8 @@ impl ClosedRoutes {
     /// Adds a triple to the search, unless it cannot contain a larger triangle.
     ///
     /// `can_queue` permits to add it to the triples with the largest bounds.
-    fn add_triple(&mut self, ids: [NodeId; 3], can_queue: bool) {
-        let nodes = ids.map(|id| self.tree.node(id));
+    fn add_triple(&mut self, tree: &Tree, ids: [NodeId; 3], can_queue: bool) {
+        let nodes = ids.map(|id| tree.node(id));
         if !self.can_be_new(nodes) {
             return;
         }
@@ -208,7 +217,7 @@ impl ClosedRoutes {
         let required = self.required_perimeter();
         if self.use_radius && bound > required {
             let longest_leg = max(legs.map(|[_, high]| high));
-            let max_perimeter = self.tree.max_perimeter_by_radius(nodes, longest_leg);
+            let max_perimeter = tree.max_perimeter_by_radius(nodes, longest_leg);
             bound = bound.min(max_perimeter);
         }
         if bound <= required {
@@ -228,7 +237,8 @@ impl ClosedRoutes {
     /// no triangle that the search has to examine.
     fn can_be_new(&self, nodes: [&Node; 3]) -> bool {
         match self.stage {
-            Stage::SearchNewWindow { window, settled } => {
+            Stage::SearchNewWindow { window, settled }
+            | Stage::SearchOpenRoutes { window, settled } => {
                 nodes.iter().all(|node| node.last >= window.start)
                     && nodes.iter().any(|node| {
                         node.first.max(window.start) < settled.start || node.last > settled.finish
@@ -250,7 +260,9 @@ impl ClosedRoutes {
     /// During the search for a new window, `first` must not be before its
     /// start, and the result is this window.
     fn window_around(&self, first: u32, last: u32) -> Option<Window> {
-        if let Stage::SearchNewWindow { window, .. } = self.stage {
+        if let Stage::SearchNewWindow { window, .. } | Stage::SearchOpenRoutes { window, .. } =
+            self.stage
+        {
             return (first >= window.start).then_some(window);
         }
         // Of all windows that start early enough, the last one has the latest
@@ -262,7 +274,7 @@ impl ClosedRoutes {
 
     /// Stores the triangle of three fixes if it is valid and larger than the
     /// best known one.
-    fn offer_triangle(&mut self, mut turnpoints: [u32; 3]) {
+    fn offer_triangle(&mut self, tree: &Tree, mut turnpoints: [u32; 3]) {
         turnpoints.sort_unstable();
         let [a, b, c] = turnpoints;
         if a == b || b == c {
@@ -271,7 +283,7 @@ impl ClosedRoutes {
         let Some(window) = self.window_around(a, c) else {
             return;
         };
-        let legs = [(a, b), (b, c), (a, c)].map(|(a, b)| self.tree.distance(a, b));
+        let legs = [(a, b), (b, c), (a, c)].map(|(a, b)| tree.distance(a, b));
         let perimeter = legs.iter().sum();
         if perimeter > self.perimeter && is_valid_shape(legs) {
             self.perimeter = perimeter;

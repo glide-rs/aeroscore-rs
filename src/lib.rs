@@ -6,12 +6,14 @@
 //! them. [`Routes`] combines them into the scores of these contests.
 //!
 //! [`ContestOptimizer::project()`] returns the best free distance routes if the
-//! glider now flies home.
+//! glider now flies home. [`ContestOptimizer::project_closing()`] returns the
+//! closed routes that the glider can still complete.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod closed;
+mod closing;
 mod fix;
 mod free;
 mod geodesic;
@@ -27,6 +29,7 @@ mod speed;
 #[cfg(test)]
 mod testing;
 
+pub use closing::{ClosingRoute, ClosingRoutes};
 pub use fix::{Fix, InvalidCoordinates};
 pub use optimizer::{
     ContestOptimizer, FixOutOfOrder, Line, OutAndReturn, Route, RoutePoint, Routes, Solution,

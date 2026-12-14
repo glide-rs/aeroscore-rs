@@ -538,6 +538,74 @@ fn projections_in_progress() {
     });
 }
 
+/// Returns the distances in meters of the largest triangle and of the longest
+/// leg to the turnpoint of an out-and-return.
+///
+/// These are the better ones of the real routes and the projected ones.
+fn closing_distances(optimizer: &mut ContestOptimizer) -> [f64; 2] {
+    let closing = optimizer.project_closing();
+    let routes = optimizer.solve();
+    let triangle = routes.triangle.as_ref().map_or(0., Triangle::distance);
+    let route = routes.out_and_return.unwrap();
+    let [start, turnpoint] = [route.start(), route.turnpoint()].map(|point| point.fix);
+    let (latitude, longitude) = (turnpoint.latitude(), turnpoint.longitude());
+    let leg = Geodesic::wgs84().inverse(start.latitude(), start.longitude(), latitude, longitude);
+    let projected = [closing.triangle, closing.out_and_return];
+    let [perimeter, distance] = projected.map(|route| route.map(|route| route.distance()));
+    [
+        perimeter.unwrap_or(triangle),
+        distance.map_or(leg, |distance| distance / 2.),
+    ]
+}
+
+/// Projects the closed routes of each flight after each fix, and interrupts some
+/// of the projections.
+///
+/// The expected triangle is the one of a flight with a high finish at the first
+/// fix, which permits all triangles. The expected leg is the straight line.
+#[test]
+#[ignore = "slow, runs in a separate CI job"]
+fn closing_routes_in_progress() {
+    glob!("flights/*.igc.gz", |path| {
+        let fixes = fixes(path);
+        let optimizer = || ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
+        let [mut live, mut without_projections] = [0; 2].map(|_| optimizer());
+        for (i, &fix) in fixes.iter().enumerate() {
+            live.push(fix).unwrap();
+            without_projections.push(fix).unwrap();
+            without_projections.solve();
+            let mut steps = 0..i % 30;
+            live.project_closing_while(|| steps.next().is_some());
+            if i % 2_000 != 1_999 && i != fixes.len() - 1 {
+                continue;
+            }
+
+            let mut scratch = optimizer();
+            let routes = RouteSet::TRIANGLE | RouteSet::STRAIGHT_LINE;
+            let mut complete = ContestOptimizer::new(routes);
+            for &fix in &fixes[..=i] {
+                scratch.push(fix).unwrap();
+                complete.push(fix).unwrap();
+            }
+            let line = complete.solve().straight_line.unwrap().distance();
+            let (latitude, longitude) = (fixes[0].latitude(), fixes[0].longitude());
+            let finish = Fix::new(fix.time(), latitude, longitude, i32::MAX).unwrap();
+            complete.push(finish).unwrap();
+            let triangle = complete.solve().triangle;
+            let expected = triangle.as_ref().map_or(0., Triangle::distance);
+            for optimizer in [&mut live, &mut scratch] {
+                let [perimeter, leg] = closing_distances(optimizer);
+                let difference = (perimeter - expected).abs();
+                assert_le!(difference, LARGE_TOLERANCE, "{path:?}: fix {i}");
+                assert_le!((leg - line).abs(), TOLERANCE, "{path:?}: fix {i}");
+            }
+        }
+        let [live, expected] = [live.solve(), without_projections.solve()]
+            .map(|routes| routes.triangle.as_ref().map_or(0., Triangle::distance));
+        assert_le!((live - expected).abs(), LARGE_TOLERANCE, "{path:?}");
+    });
+}
+
 fn has_personal_data(record: &Record) -> bool {
     match record {
         Record::A(logger) => logger.serial.as_bytes() != b"XXX",

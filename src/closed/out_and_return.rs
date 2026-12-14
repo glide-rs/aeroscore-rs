@@ -1,6 +1,7 @@
 //! The search for the longest outbound leg.
 
-use super::{Candidate, ClosedRoutes, Stage};
+use super::tree::Tree;
+use super::{Candidate, Search, Stage};
 use crate::rules::{MAX_CLOSING_DISTANCE, max_start_altitude};
 
 /// The length in meters of an outbound leg above which the bounds from the
@@ -13,7 +14,7 @@ pub struct OutAndReturn {
     /// The indices of the start, the turnpoint, and the finish.
     pub fixes: [u32; 3],
     /// The length of the leg from the start to the turnpoint in meters.
-    outbound: f64,
+    pub outbound: f64,
     /// The length of the leg from the turnpoint to the finish in meters.
     inbound: f64,
 }
@@ -25,15 +26,15 @@ impl OutAndReturn {
     }
 }
 
-impl ClosedRoutes {
+impl Search {
     /// Uses the new fix as finish of the best known route if this gives a
     /// shorter return leg.
-    pub(super) fn update_finish(&mut self, finish: u32) {
+    pub(super) fn update_finish(&mut self, tree: &Tree, finish: u32) {
         let [start, turnpoint, _] = self.out_and_return.fixes;
-        let [start_leaf, finish_leaf] = [start, finish].map(|fix| self.tree.leaf(fix));
-        let [shortest, _] = self.tree.leaf(turnpoint).distances(finish_leaf);
-        if shortest < self.out_and_return.inbound && self.tree.can_close(start_leaf, finish_leaf) {
-            let inbound = self.tree.distance(turnpoint, finish);
+        let [start_leaf, finish_leaf] = [start, finish].map(|fix| tree.leaf(fix));
+        let [shortest, _] = tree.leaf(turnpoint).distances(finish_leaf);
+        if shortest < self.out_and_return.inbound && tree.can_close(start_leaf, finish_leaf) {
+            let inbound = tree.distance(turnpoint, finish);
             if inbound < self.out_and_return.inbound {
                 self.out_and_return.inbound = inbound;
                 self.out_and_return.fixes = [start, turnpoint, finish];
@@ -43,12 +44,12 @@ impl ClosedRoutes {
 
     /// Searches a pair of nodes for starts and turnpoints with a longer
     /// outbound leg.
-    pub(super) fn examine_pair(&mut self, pair: Candidate<2>) {
+    pub(super) fn examine_pair(&mut self, tree: &Tree, pair: Candidate<2>) {
         let longest = self.out_and_return.outbound;
         if pair.bound <= longest {
             return;
         }
-        let nodes = pair.nodes.map(|id| self.tree.node(id));
+        let nodes = pair.nodes.map(|id| tree.node(id));
         let [starts, turnpoints] = nodes;
 
         // If the earliest start and the latest turnpoint are in the wrong
@@ -62,13 +63,13 @@ impl ClosedRoutes {
         // window. Other fixes of the nodes can still be in one.
         let finish = match self.stage {
             Stage::SearchNewWindow { window, .. } => {
-                let finish = self.tree.leaf(window.finish);
-                if turnpoint < window.start || !self.tree.can_close(starts, finish) {
+                let finish = tree.leaf(window.finish);
+                if turnpoint < window.start || !tree.can_close(starts, finish) {
                     return;
                 }
                 // All pairs of these nodes were possible with the previous fix
                 // as finish if each start could close there.
-                let previous = self.tree.leaf(window.finish - 1);
+                let previous = tree.leaf(window.finish - 1);
                 let [_, closing_distance] = starts.distances(previous);
                 if turnpoint < window.finish
                     && starts.highest <= max_start_altitude(previous.lowest)
@@ -76,8 +77,16 @@ impl ClosedRoutes {
                 {
                     return;
                 }
-                let is_closed = self.tree.can_close(self.tree.leaf(start), finish);
+                let is_closed = tree.can_close(tree.leaf(start), finish);
                 is_closed.then_some(window.finish)
+            }
+            Stage::SearchOpenRoutes { settled, .. } => {
+                if turnpoint <= settled.finish {
+                    return;
+                }
+                // An open route has no finish. The turnpoint represents it, so
+                // the return leg has no length.
+                Some(turnpoint)
             }
             _ => {
                 // The track from the start to the finish is at least as long as
@@ -88,14 +97,14 @@ impl ClosedRoutes {
                 if starts.last_finish < turnpoints.first || max_outbound <= longest {
                     return;
                 }
-                let finish = self.tree.leaf(start).last_finish;
+                let finish = tree.leaf(start).last_finish;
                 (finish >= turnpoint).then_some(finish)
             }
         };
 
         if self.use_radius
             && longest < MAX_LOCAL_LEG
-            && self.tree.max_distance_by_radius(nodes) <= longest
+            && tree.max_distance_by_radius(nodes) <= longest
         {
             return;
         }
@@ -105,7 +114,7 @@ impl ClosedRoutes {
             && turnpoints.is_one_place
         {
             // All other pairs of these nodes have the same length.
-            self.offer_out_and_return([start, turnpoint, finish]);
+            self.offer_out_and_return(tree, [start, turnpoint, finish]);
             return;
         }
 
@@ -115,7 +124,7 @@ impl ClosedRoutes {
         let mut parts = nodes[side].children.map(|child| {
             let mut ids = pair.nodes;
             ids[side] = child;
-            let [starts, turnpoints] = ids.map(|id| self.tree.node(id));
+            let [starts, turnpoints] = ids.map(|id| tree.node(id));
             let [_, bound] = starts.distances(turnpoints);
             Candidate { nodes: ids, bound }
         });
@@ -128,16 +137,17 @@ impl ClosedRoutes {
     /// Stores a route if its outbound leg is longer than the best known one.
     ///
     /// `fixes` are the start, the turnpoint, and any possible finish.
-    fn offer_out_and_return(&mut self, fixes: [u32; 3]) {
+    fn offer_out_and_return(&mut self, tree: &Tree, fixes: [u32; 3]) {
         let [start, turnpoint, finish] = fixes;
-        let outbound = self.tree.distance(start, turnpoint);
+        let outbound = tree.distance(start, turnpoint);
         if outbound <= self.out_and_return.outbound {
             return;
         }
         let (finish, inbound) = match self.stage {
             // The route was not possible with an earlier finish.
-            Stage::SearchNewWindow { .. } => (finish, self.tree.distance(turnpoint, finish)),
-            _ => self.tree.nearest_finish(start, turnpoint, finish),
+            Stage::SearchNewWindow { .. } => (finish, tree.distance(turnpoint, finish)),
+            Stage::SearchOpenRoutes { .. } => (finish, 0.),
+            _ => tree.nearest_finish(start, turnpoint, finish),
         };
         self.out_and_return = OutAndReturn {
             fixes: [start, turnpoint, finish],

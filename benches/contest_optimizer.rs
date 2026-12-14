@@ -1,12 +1,14 @@
 //! Measures the time to find the best routes of complete flights.
 //!
-//! Each flight has four benchmarks:
+//! Each flight has five benchmarks:
 //!
 //! - *from scratch*: one calculation after the last fix
 //! - *one fix at a time*: a calculation after each fix, as during a flight
 //! - *without speed routes*: the same, but the optimizer does not look for the
 //!   speed routes
 //! - *with projections*: a projection of the free distance routes after each fix,
+//!   without all other routes
+//! - *with closing routes*: a projection of the closed routes after each fix,
 //!   without all other routes
 //!
 //! All benchmarks together need approximately 20 minutes. A filter selects some
@@ -20,7 +22,9 @@
 //! Criterion compares each result with the previous run. It also warns that it
 //! needs more than 5 seconds for a slow flight. This warning is expected.
 
-use aeroscore::{ContestOptimizer, FinalGlide, Fix, ProjectedRoutes, RouteSet, Routes};
+use aeroscore::{
+    ClosingRoutes, ContestOptimizer, FinalGlide, Fix, ProjectedRoutes, RouteSet, Routes,
+};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::path::Path;
 
@@ -90,6 +94,16 @@ fn with_projections(fixes: &[Fix]) -> Option<ProjectedRoutes> {
     projected
 }
 
+fn with_closing_routes(fixes: &[Fix]) -> ClosingRoutes {
+    let routes = RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN;
+    let mut optimizer = ContestOptimizer::new(routes);
+    for &fix in fixes {
+        optimizer.push(fix).unwrap();
+        optimizer.project_closing();
+    }
+    optimizer.project_closing()
+}
+
 fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
     let mut group = c.benchmark_group(name);
     // A slow flight needs some seconds for each sample.
@@ -103,6 +117,9 @@ fn measure(c: &mut Criterion, name: &str, fixes: &[Fix]) {
         b.iter(|| one_fix_at_a_time(ContestOptimizer::new(without_speed), fixes));
     });
     group.bench_function("with projections", |b| b.iter(|| with_projections(fixes)));
+    group.bench_function("with closing routes", |b| {
+        b.iter(|| with_closing_routes(fixes))
+    });
     group.finish();
 }
 
