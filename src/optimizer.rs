@@ -389,14 +389,14 @@ pub struct FixOutOfOrder {
 
 /// The result of [`ContestOptimizer::solve_while()`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum Solution {
+pub enum Solution<R = Routes> {
     /// The best routes for all fixes so far.
-    Final(Routes),
+    Final(R),
     /// The best known routes.
     ///
     /// They obey all rules, but better routes can exist. The out-and-return can
     /// have a finish that does not give the shortest leg back.
-    Interim(Routes),
+    Interim(R),
 }
 
 /// The best routes of a flight.
