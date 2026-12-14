@@ -12,7 +12,7 @@ pub const SEARCH_TOLERANCE: f64 = 0.9;
 
 /// The perimeter in meters from which the bounds from the center are not worth
 /// their time.
-const MIN_REMOTE_PERIMETER: f64 = 70_000.;
+pub const MIN_REMOTE_PERIMETER: f64 = 70_000.;
 
 /// The largest number of turnpoints outside the settled window for which the
 /// search starts with each of them separately.
@@ -138,7 +138,7 @@ impl ClosedRoutes {
 impl Search {
     /// Adds the triples for the triangles in a new window that are not in the
     /// settled part of it.
-    fn add_triples(&mut self, tree: &Tree, window: Window, settled: Window) {
+    pub(super) fn add_triples(&mut self, tree: &Tree, window: Window, settled: Window) {
         if !self.selected.contains(RouteSet::TRIANGLE) {
             return;
         }
@@ -237,7 +237,8 @@ impl Search {
     /// no triangle that the search has to examine.
     fn can_be_new(&self, nodes: [&Node; 3]) -> bool {
         match self.stage {
-            Stage::SearchNewWindow { window, settled } => {
+            Stage::SearchNewWindow { window, settled }
+            | Stage::SearchOpenRoutes { window, settled } => {
                 nodes.iter().all(|node| node.last >= window.start)
                     && nodes.iter().any(|node| {
                         node.first.max(window.start) < settled.start || node.last > settled.finish
@@ -259,7 +260,9 @@ impl Search {
     /// During the search for a new window, `first` must not be before its
     /// start, and the result is this window.
     fn window_around(&self, first: u32, last: u32) -> Option<Window> {
-        if let Stage::SearchNewWindow { window, .. } = self.stage {
+        if let Stage::SearchNewWindow { window, .. } | Stage::SearchOpenRoutes { window, .. } =
+            self.stage
+        {
             return (first >= window.start).then_some(window);
         }
         // Of all windows that start early enough, the last one has the latest

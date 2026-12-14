@@ -57,6 +57,9 @@
 //! New fixes wait until the active searches are complete, so the tree and the
 //! windows do not change during a search.
 //!
+//! The [`open`] module uses the same tree and the same searches for the routes
+//! that the glider can still complete.
+//!
 //! # Accuracy
 //!
 //! The outbound leg is the longest one, except for rounding errors. The search
@@ -77,6 +80,7 @@
 //! need time proportional to n³. Recorded flights, long waits, and repeated
 //! circles usually need some microseconds.
 
+mod open;
 mod out_and_return;
 #[cfg(test)]
 mod tests;
@@ -95,6 +99,10 @@ pub struct ClosedRoutes {
     /// The number of fixes at the last update of the [center](Tree#center).
     centered_fixes: u32,
     search: Search,
+    /// The search for the [open] routes.
+    open: Search,
+    /// The number of fixes at the start of the last search for the open routes.
+    open_fixes: u32,
 }
 
 /// The state of the searches in a [`Tree`].
@@ -147,6 +155,13 @@ enum Stage {
     SearchNewWindow {
         window: Window,
         /// The part of the window without new triangles.
+        settled: Window,
+    },
+    /// Searches the [open] routes that the last fixes make possible.
+    SearchOpenRoutes {
+        /// All fixes at the start of the search.
+        window: Window,
+        /// The part of the window without new routes.
         settled: Window,
     },
 }
@@ -209,6 +224,8 @@ impl ClosedRoutes {
             tree: Tree::new(),
             centered_fixes: 0,
             search: Search::new(selected),
+            open: Search::new(selected),
+            open_fixes: 0,
         }
     }
 
@@ -224,7 +241,7 @@ impl ClosedRoutes {
         let is_idle = match self.search.stage {
             Stage::IndexFixes => self.tree.fixes().is_empty(),
             Stage::FindFinishes { .. } => false,
-            Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => self.search.is_idle(),
+            _ => self.search.is_idle(),
         };
         is_idle && self.tree.is_complete()
     }
@@ -266,7 +283,7 @@ impl ClosedRoutes {
                 self.search.stage = Stage::FindFinishes { start: start + 1 };
             }
             Stage::FindFinishes { .. } => self.search_all_windows(),
-            Stage::SearchAllWindows | Stage::SearchNewWindow { .. } => self.add_fix(),
+            _ => self.add_fix(),
         }
     }
 

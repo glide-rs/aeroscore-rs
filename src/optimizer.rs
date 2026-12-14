@@ -3,7 +3,10 @@ use crate::free::{FreeDistance, Projection, Turnpoints};
 use crate::geodesic::Ellipsoid;
 use crate::glide_path::GlidePath;
 use crate::speed::{self, SpeedRoutes};
-use crate::{FinalGlide, Fix, ProjectedPoint, ProjectedRoute, ProjectedRoutes, RouteSet};
+use crate::{
+    ClosingRoute, ClosingRoutes, FinalGlide, Fix, ProjectedPoint, ProjectedRoute, ProjectedRoutes,
+    RouteSet,
+};
 use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
@@ -387,6 +390,93 @@ impl ContestOptimizer {
         }
     }
 
+    /// Returns the closed routes that the glider can still complete if it now
+    /// flies back to their start.
+    ///
+    /// The result contains the [closed routes](Self#closed-routes) that the
+    /// caller selected, but only if they are better than the ones of
+    /// [`solve()`](Self::solve). All turnpoints are recorded fixes. The last one
+    /// can be the last fix of the flight.
+    ///
+    /// - **FAI triangle:** The largest triangle of all fixes. Each fix up to the
+    ///   first turnpoint can be the start. The result has the one that is
+    ///   nearest to the last fix.
+    /// - **Out-and-return:** The route with the longest leg between two fixes.
+    ///   This leg determines the start.
+    ///
+    /// If the glider was at the place of the start several times, the result has
+    /// the fix with the lowest altitude.
+    ///
+    /// This function ignores the current altitude of the glider.
+    /// [`ClosingRoute::min_finish_altitude()`] returns the lowest altitude that
+    /// the 1000 m rule permits for the finish. The caller decides if the glider
+    /// can arrive there at this altitude, and if this is safe.
+    ///
+    /// This function first completes the search for the closed routes of
+    /// [`solve()`](Self::solve), but not the searches for the other routes. It
+    /// blocks until the calculation is complete. It does not change the results
+    /// of the other functions.
+    ///
+    /// # Accuracy, time, and memory
+    ///
+    /// The triangle is at most 1 m smaller than the largest one. The leg of the
+    /// out-and-return is the longest one.
+    ///
+    /// A call after each fix of a recorded flight with up to 54,000 fixes needs
+    /// at most 1.5 seconds in total on a desktop computer. Most calls need less
+    /// than 0.05 ms. The additional memory is usually less than 0.1 MB.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use aeroscore::{ContestOptimizer, Fix, RouteSet};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut optimizer = ContestOptimizer::new(RouteSet::TRIANGLE);
+    /// optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    /// optimizer.push(Fix::new(1800, 50.75, 6.92, 1410)?)?;
+    /// optimizer.push(Fix::new(3600, 50.41, 6.53, 980)?)?;
+    ///
+    /// let triangle = optimizer.project_closing().triangle.ok_or("no triangle")?;
+    /// assert_eq!(triangle.distance().round(), 151_500.);
+    /// assert_eq!(triangle.start().index, 0);
+    /// assert_eq!(triangle.distance_to_start().round(), 51_902.);
+    /// assert_eq!(triangle.bearing_to_start().round(), 332.);
+    /// assert_eq!(triangle.min_finish_altitude(), 251);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn project_closing(&mut self) -> ClosingRoutes {
+        let (Solution::Final(routes) | Solution::Interim(routes)) =
+            self.project_closing_while(|| true);
+        routes
+    }
+
+    /// Returns the best known routes of
+    /// [`project_closing()`](Self::project_closing) when the calculation is
+    /// complete or when `keep_going` returns `false`.
+    ///
+    /// `keep_going` has the same meaning as for
+    /// [`solve_while()`](Self::solve_while), and the next call also continues the
+    /// calculation. New fixes do not restart it.
+    ///
+    /// Better routes than the [interim](Solution::Interim) ones can exist. An
+    /// interim route can also be one that the glider has already completed.
+    pub fn project_closing_while(
+        &mut self,
+        mut keep_going: impl FnMut() -> bool,
+    ) -> Solution<ClosingRoutes> {
+        while let Some(closed) = &mut self.closed
+            && !closed.is_projected()
+        {
+            if !keep_going() {
+                return Solution::Interim(self.closing_routes());
+            }
+            closed.step_projection();
+        }
+        Solution::Final(self.closing_routes())
+    }
+
     fn is_final(&self) -> bool {
         self.closed.as_ref().is_none_or(ClosedRoutes::is_final)
             && self.free.as_ref().is_none_or(FreeDistance::is_final)
@@ -478,6 +568,35 @@ impl ContestOptimizer {
         })
     }
 
+    fn closing_routes(&self) -> ClosingRoutes {
+        let closed = self.closed.as_ref();
+        let triangle = closed.and_then(ClosedRoutes::open_triangle);
+        let out_and_return = closed.and_then(ClosedRoutes::open_out_and_return);
+        ClosingRoutes {
+            triangle: triangle.map(|route| self.closing_route(route)),
+            out_and_return: out_and_return.map(|route| self.closing_route(route)),
+        }
+    }
+
+    /// `indices` are the start and the turnpoints.
+    fn closing_route<const N: usize>(
+        &self,
+        (distance, indices): (f64, [usize; N]),
+    ) -> ClosingRoute {
+        let points = indices.map(|index| self.point(index));
+        let start = points[0];
+        let last = &self.fixes[self.fixes.len() - 1];
+        let (distance_to_start, azimuth) =
+            Ellipsoid::wgs84().distance_and_azimuth(last, &start.fix);
+        ClosingRoute {
+            distance,
+            start,
+            turnpoints: points[1..].to_vec(),
+            distance_to_start,
+            bearing_to_start: azimuth.rem_euclid(360.),
+        }
+    }
+
     fn speed_route(&self, turnpoints: speed::Turnpoints) -> Option<Route> {
         let search = self.search(&self.speed, turnpoints.route())?;
         Some(self.route(search.longest(turnpoints)))
@@ -547,8 +666,9 @@ pub struct FixOutOfOrder {
     previous: i32,
 }
 
-/// The result of [`ContestOptimizer::solve_while()`] and
-/// [`ContestOptimizer::project_while()`].
+/// The result of [`ContestOptimizer::solve_while()`],
+/// [`ContestOptimizer::project_while()`], and
+/// [`ContestOptimizer::project_closing_while()`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Solution<R = Routes> {
     /// The best routes for all fixes so far.

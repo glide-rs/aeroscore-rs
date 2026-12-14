@@ -267,17 +267,21 @@ impl Tree {
         if index == 0 {
             self.axes = local_axes(&fix);
         }
-        let position = Position::from(&fix);
-        let coordinates = self
-            .axes
-            .map(|axis| COORDINATE_OFFSET + position.along(axis));
-        let radius_squared = radius_squared(coordinates, self.center);
-        let leaf = Node::new(index, coordinates, fix.altitude(), radius_squared);
+        let leaf = self.new_leaf(index, &fix);
         self.nodes.push(leaf);
         if index > 0 {
             self.insert(leaf);
         }
         index
+    }
+
+    fn new_leaf(&self, index: u32, fix: &Fix) -> Node {
+        let position = Position::from(fix);
+        let coordinates = self
+            .axes
+            .map(|axis| COORDINATE_OFFSET + position.along(axis));
+        let radius_squared = radius_squared(coordinates, self.center);
+        Node::new(index, coordinates, fix.altitude(), radius_squared)
     }
 
     /// Connects a new leaf with the older nodes.
@@ -414,6 +418,53 @@ impl Tree {
         }
         finishes.children.iter().fold(nearest, |nearest, &child| {
             self.nearest_finish_in(child, start, turnpoint, nearest)
+        })
+    }
+
+    /// Returns the fix that is nearest to a place, from the first fix to `last`.
+    ///
+    /// Of several fixes at the same distance, the result is the lowest one. The
+    /// place does not have to be a fix of the index.
+    pub fn nearest_start(&self, place: &Fix, last: u32) -> u32 {
+        let leaf = self.new_leaf(0, place);
+        let nearest = (f64::INFINITY, i32::MAX, 0);
+        let (_, _, start) = self.nearest_start_in(self.root, (place, &leaf), last, nearest);
+        start
+    }
+
+    /// Returns the smallest combination of the distance in meters, the altitude
+    /// in meters, and the index of a fix.
+    fn nearest_start_in(
+        &self,
+        id: NodeId,
+        place: (&Fix, &Node),
+        last: u32,
+        nearest: (f64, i32, u32),
+    ) -> (f64, i32, u32) {
+        let starts = self.node(id);
+        let (fix, leaf) = place;
+        let [shortest, _] = starts.distances(leaf);
+        if starts.first > last || shortest >= nearest.0 {
+            return nearest;
+        }
+        if starts.is_one_place {
+            let first = &self.fixes[starts.first as usize];
+            let distance = self.ellipsoid.distance(fix, first);
+            let lowest = (distance, starts.lowest, starts.first);
+            if lowest >= nearest {
+                return nearest;
+            }
+            if starts.is_leaf() {
+                return lowest;
+            }
+        }
+        let mut children = starts.children;
+        children.sort_unstable_by(|&a, &b| {
+            let [a, b] = [a, b].map(|child| self.node(child).distances(leaf)[0]);
+            a.total_cmp(&b)
+        });
+        children.iter().fold(nearest, |nearest, &child| {
+            self.nearest_start_in(child, place, last, nearest)
         })
     }
 
@@ -644,6 +695,27 @@ mod tests {
                     .fold(0., |longest: f64, [_, high]| longest.max(*high));
                 let bound = tree.max_perimeter_by_radius(nodes, longest_leg);
                 assert_ge!(bound, perimeter, "{name}");
+            }
+        }
+    }
+
+    /// Returns the fixes of all nodes.
+    fn node_fixes(tree: &Tree) -> Vec<Vec<u32>> {
+        let ids = (0..tree.nodes.len()).map(|id| NodeId(id as u32));
+        ids.map(|id| check_node(tree, id, "")).collect()
+    }
+
+    /// The search for the [open](super::super::open) routes depends on this.
+    #[test]
+    fn nodes_keep_their_fixes_in_a_growing_tree() {
+        for (name, mut tree) in trees() {
+            let before = node_fixes(&tree);
+            for fix in tree.fixes.clone().into_iter().rev() {
+                tree.push(fix);
+                tree.index_next_fix();
+            }
+            for (old, new) in before.iter().zip(node_fixes(&tree)) {
+                assert!(old.iter().all(|fix| new.contains(fix)), "{name}");
             }
         }
     }

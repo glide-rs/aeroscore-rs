@@ -14,7 +14,7 @@ pub struct OutAndReturn {
     /// The indices of the start, the turnpoint, and the finish.
     pub fixes: [u32; 3],
     /// The length of the leg from the start to the turnpoint in meters.
-    outbound: f64,
+    pub outbound: f64,
     /// The length of the leg from the turnpoint to the finish in meters.
     inbound: f64,
 }
@@ -80,6 +80,14 @@ impl Search {
                 let is_closed = tree.can_close(tree.leaf(start), finish);
                 is_closed.then_some(window.finish)
             }
+            Stage::SearchOpenRoutes { settled, .. } => {
+                if turnpoint <= settled.finish {
+                    return;
+                }
+                // An open route has no finish. The turnpoint represents it, so
+                // the return leg has no length.
+                Some(turnpoint)
+            }
             _ => {
                 // The track from the start to the finish is at least as long as
                 // both legs together. The return leg is shorter than the
@@ -138,6 +146,7 @@ impl Search {
         let (finish, inbound) = match self.stage {
             // The route was not possible with an earlier finish.
             Stage::SearchNewWindow { .. } => (finish, tree.distance(turnpoint, finish)),
+            Stage::SearchOpenRoutes { .. } => (finish, 0.),
             _ => tree.nearest_finish(start, turnpoint, finish),
         };
         self.out_and_return = OutAndReturn {
