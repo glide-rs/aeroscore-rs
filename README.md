@@ -29,6 +29,9 @@ Features
 - The 1000 m rule: the start altitude is lower than the finish altitude plus
   1000 m (not for the straight lines). For the speed routes, the finish is not
   lower than the start.
+- A projection of the free distance for the way home: the best route if the
+  glider now flies straight home with a given glide ratio. The route can also
+  finish before the glider is too low for the 1000 m rule.
 - Calculations that can be interrupted and continued
 
 A contest server can give a different result, for example if it uses another
@@ -77,6 +80,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `solve()` blocks until the result is final. Use `solve_while()` to limit the
 calculation time.
 
+During the flight, `project()` answers what the free distance is if the glider
+now flies home:
+
+```rust
+use aeroscore::{ContestOptimizer, FinalGlide, Fix, RouteSet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut optimizer = ContestOptimizer::new(RouteSet::WEGLIDE);
+    optimizer.push(Fix::new(0, 50.82, 6.18, 1250)?)?;
+    optimizer.push(Fix::new(3600, 50.75, 6.92, 1410)?)?;
+
+    // Home position, arrival altitude in meters, and glide ratio over the ground
+    let glide = FinalGlide::new(50.82, 6.18, 400, 40.)?;
+    let projected = optimizer.project(glide);
+    if let Some(route) = &projected.free_5_turnpoints {
+        println!("{:.1} km at home", route.distance() / 1000.);
+    }
+    let level_distance = projected.level_distance() / 1000.;
+    println!("{level_distance:.1} km without a loss of altitude before the glide");
+
+    Ok(())
+}
+```
+
+The arrival altitude must come from the same source as the altitudes of the
+fixes. `project_while()` limits the calculation time.
+
 A `RouteSet` selects contests such as `WEGLIDE`, single routes such as
 `TRIANGLE`, or both. All other routes and scores are `None`.
 
@@ -101,6 +131,12 @@ A smaller `RouteSet` needs less time. For the 15 recorded flights in this
 repository, with a calculation after each fix, all routes need 25 seconds in
 total. `WEGLIDE` needs 8 seconds, `OLC_PLUS` 7 seconds, and `DMST_FREE`
 11 seconds.
+
+A projection after each fix adds at most 6 seconds in total for these recorded
+flights, and at most 12 seconds for other recorded flights with up to 54,000
+fixes. Most single projections need approximately 0.1 ms. The slowest one needed
+approximately 0.3 seconds, because the glider reached a new altitude level.
+`project_while()` can interrupt it.
 
 The calculation time has no fixed limit. Long generated flights with many routes
 of almost the same distance can need minutes. The worst case for the speed routes
