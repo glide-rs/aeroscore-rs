@@ -37,17 +37,17 @@ mod common;
 /// repository.
 const DISTANCES: [(&str, [f64; 2]); 15] = [
     ("local-40km", [40_487.185, 34_335.419]),
-    ("wave-210km", [209_573.156, 173_033.954]),
+    ("wave-210km", [209_573.156, 173_049.652]),
     ("mountains-407km", [406_963.513, 355_176.653]),
     ("no-pressure-altitude-440km", [440_308.975, 318_485.823]),
     ("landout-512km", [511_905.178, 361_759.419]),
     ("slow-logger-528km", [528_447.355, 512_543.978]),
     ("altitude-rule-592km", [591_658.209, 524_651.959]),
-    ("altitude-rule-709km", [708_747.309, 538_126.159]),
+    ("altitude-rule-709km", [708_914.652, 538_291.948]),
     ("triangle-776km", [776_402.220, 767_794.780]),
     ("thermals-1023km", [1_022_929.226, 952_771.490]),
     ("wave-1189km", [1_189_238.673, 1_151_326.232]),
-    ("altitude-rule-1605km", [1_605_238.522, 1_535_632.092]),
+    ("altitude-rule-1605km", [1_605_259.063, 1_535_664.107]),
     ("gps-jump-1632km", [1_632_370.352, 1_542_430.528]),
     ("wave-2885km", [2_885_332.546, 2_030_643.247]),
     ("gps-jump-6277km", [6_276_936.447, 6_227_479.772]),
@@ -90,10 +90,10 @@ const LINE_DISTANCES: [(&str, [f64; 2]); 15] = [
     ("altitude-rule-709km", [188_433.960, 138_164.483]),
     ("triangle-776km", [304_408.149, 304_406.976]),
     ("thermals-1023km", [428_605.799, 417_247.069]),
-    ("wave-1189km", [949_502.986, 856_398.296]),
+    ("wave-1189km", [949_563.578, 856_398.296]),
     ("altitude-rule-1605km", [1_309_798.570, 1_291_057.395]),
     ("gps-jump-1632km", [635_325.522, 496_473.359]),
-    ("wave-2885km", [559_179.860, 455_475.144]),
+    ("wave-2885km", [559_211.067, 455_475.144]),
     ("gps-jump-6277km", [3_092_620.222, 3_048_716.030]),
 ];
 
@@ -456,7 +456,7 @@ fn assert_projected(routes: &ProjectedRoutes, fixes: &[Fix], name: &str) {
         let [start, .., finish] = route.points() else {
             panic!("{name}: a route without a finish");
         };
-        assert_le!(altitude(start), altitude(finish) + 999, "{name}");
+        assert_le!(altitude(start), altitude(finish) + 1000, "{name}");
     }
 }
 

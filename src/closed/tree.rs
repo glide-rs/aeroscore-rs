@@ -723,7 +723,7 @@ mod tests {
     /// The tree contains the older fixes of each place first.
     #[test]
     fn starts_and_finishes_at_one_place() {
-        let altitudes = [2000, 1500, 1999, 500, 1000, 501];
+        let altitudes = [2001, 1501, 2000, 500, 1000, 501];
         let mut tree = index(&altitudes.map(|altitude| fix(50., 8., altitude)));
         assert_eq!(tree.earliest_start(5), 1);
         assert_eq!(

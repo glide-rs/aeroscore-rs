@@ -89,7 +89,7 @@ impl ClosingRoute {
     /// Returns the lowest altitude in meters that the 1000 m rule permits for
     /// the finish.
     ///
-    /// This is the altitude of the start minus 999 m. It has the same source as
+    /// This is the altitude of the start minus 1000 m. It has the same source as
     /// the altitudes of the fixes, for example the pressure altitude. It
     /// contains no safety margin, and it can be below the ground.
     pub fn min_finish_altitude(&self) -> i32 {

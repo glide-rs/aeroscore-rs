@@ -40,7 +40,7 @@ fn assert_valid(optimizer: &FreeDistance, turnpoints: Turnpoints) -> f64 {
     assert!(route.is_sorted(), "{route:?}");
 
     let [start, finish] = [route[0], route[route.len() - 1]].map(|i| fixes[i].altitude());
-    assert!(start < finish + 1000, "{route:?}");
+    assert!(start <= finish + 1000, "{route:?}");
 
     let ellipsoid = Ellipsoid::wgs84();
     let sum: f64 = route
@@ -73,7 +73,7 @@ fn assert_valid_lines(optimizer: &FreeDistance) -> [f64; 2] {
     assert_lt!(start, finish);
     let straight_length = assert_length(straight_line);
     let [start, finish] = [start, finish].map(|i| fixes[i].altitude());
-    assert!(start < finish + 1000);
+    assert!(start <= finish + 1000);
     [straight_length, olc_length]
 }
 
@@ -287,7 +287,7 @@ fn rows_with_jumps_over_the_whole_globe() {
 fn rows_on_long_flights_with_jumps() {
     for (seed, n, descent, strides) in [
         (1, 12_000, 1300, [4].into()),
-        (2, 20_000, 1200, [4, 8].into()),
+        (2, 20_000, 1260, [4, 8].into()),
     ] {
         let fixes = traces::long_descent_with_jumps(seed, n, descent);
         let mut optimizer = FreeDistance::new(RouteSet::ALL);

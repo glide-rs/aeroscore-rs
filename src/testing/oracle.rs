@@ -60,7 +60,7 @@ impl Oracle {
             let mut lengths: Vec<_> = altitudes
                 .iter()
                 .map(|&start| {
-                    if start < finish_altitude + 1000 {
+                    if start <= finish_altitude + 1000 {
                         0.
                     } else {
                         f64::NEG_INFINITY
@@ -112,7 +112,7 @@ mod tests {
     /// Returns the largest length of these legs in meters.
     fn enumerate(fixes: &[Fix], start: usize, last: usize, legs: usize) -> f64 {
         if legs == 0 {
-            return if fixes[start].altitude() - fixes[last].altitude() < 1000 {
+            return if fixes[start].altitude() - fixes[last].altitude() <= 1000 {
                 0.
             } else {
                 f64::NEG_INFINITY

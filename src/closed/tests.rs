@@ -54,7 +54,7 @@ fn assert_valid(routes: &ClosedRoutes, fixes: &[Fix], name: &str) -> [f64; 2] {
         assert_le!(distance(start, finish), 1000., "{name}");
         assert_le!(
             fixes[start].altitude(),
-            fixes[finish].altitude() + 999,
+            fixes[finish].altitude() + 1000,
             "{name}"
         );
     };
@@ -96,7 +96,7 @@ fn assert_nearest_finish(routes: &ClosedRoutes, fixes: &[Fix], name: &str) {
     let inbound = ellipsoid.distance(&turn, &fixes[finish]);
     for fix in &fixes[turnpoint..] {
         let is_closed =
-            ellipsoid.distance(&start, fix) <= 1000. && start.altitude() < fix.altitude() + 1000;
+            ellipsoid.distance(&start, fix) <= 1000. && start.altitude() <= fix.altitude() + 1000;
         if is_closed {
             assert_ge!(ellipsoid.distance(&turn, fix), inbound, "{name}");
         }
@@ -205,9 +205,9 @@ fn no_triangle_at_one_place() {
 #[test]
 fn closing_distance_and_altitude_loss() {
     for (gap, altitude, is_valid) in [
-        (999.999, 999, true),
-        (1000.001, 999, false),
-        (999.999, 1000, false),
+        (999.999, 1000, true),
+        (1000.001, 1000, false),
+        (999.999, 1001, false),
     ] {
         let fixes = [
             offset(0., 0., altitude),
@@ -282,8 +282,8 @@ fn equal_outbound_legs() {
 #[test]
 fn starts_with_different_altitudes_at_one_place() {
     let fixes = [
+        offset(0., 0., 2001),
         offset(0., 0., 2000),
-        offset(0., 0., 1999),
         offset(20_000., 0., 0),
         offset(500., 0., 1000),
     ];

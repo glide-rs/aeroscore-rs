@@ -85,7 +85,7 @@ fn assert_valid(closing: &ClosingRoutes, fixes: &[Fix], name: &str) {
         let end = ellipsoid.destination(&last, bearing, distance, 0);
         assert_le!(ellipsoid.distance(&end, &start.fix), 1e-6, "{name}");
         assert!((0. ..=360.).contains(&bearing), "{name}");
-        assert_eq!(route.min_finish_altitude(), start.fix.altitude() - 999);
+        assert_eq!(route.min_finish_altitude(), start.fix.altitude() - 1000);
     }
 
     if let Some(route) = &closing.triangle {
@@ -201,12 +201,12 @@ fn routes_to_the_start() {
     assert_le!((triangle.distance() - 157_687.588).abs(), 0.001);
     assert_le!((triangle.distance_to_start() - 42_094.745).abs(), 0.001);
     assert_le!((triangle.bearing_to_start() - 238.289).abs(), 0.001);
-    assert_eq!(triangle.min_finish_altitude(), 801);
+    assert_eq!(triangle.min_finish_altitude(), 800);
 
     let route = assert_some!(closing.out_and_return);
     assert_eq!(indices(&route), [2, 3]);
     assert_le!((route.distance() - 111_233.878).abs(), 0.001);
-    assert_eq!(route.min_finish_altitude(), 201);
+    assert_eq!(route.min_finish_altitude(), 200);
 }
 
 /// The finish is at the start, and 1 m too low.
@@ -215,11 +215,11 @@ fn finish_below_the_minimum_altitude() {
     let fixes = two_legs();
     let closing = project(&fixes);
     let [triangle, route] = [closing.triangle, closing.out_and_return].map(Option::unwrap);
-    for (altitude, is_valid) in [(801, true), (800, false)] {
+    for (altitude, is_valid) in [(800, true), (799, false)] {
         let complete = solve_with_finish(&fixes, triangle.start().fix, altitude);
         assert_eq!(complete.triangle.is_some(), is_valid);
     }
-    for (altitude, is_valid) in [(201, true), (200, false)] {
+    for (altitude, is_valid) in [(200, true), (199, false)] {
         let complete = solve_with_finish(&fixes, route.start().fix, altitude);
         assert_eq!(outbound(&complete) > 50_000., is_valid);
     }
@@ -227,7 +227,7 @@ fn finish_below_the_minimum_altitude() {
 
 #[test]
 fn near_the_start_but_too_low() {
-    let finish = fix(50.052, 6.1, 800);
+    let finish = fix(50.052, 6.1, 799);
     let triangle = assert_some!(project(&[&two_legs()[..], &[finish]].concat()).triangle);
     assert_eq!(triangle.start().index, 1);
     assert_le!((triangle.distance_to_start() - 222.5).abs(), 0.1);

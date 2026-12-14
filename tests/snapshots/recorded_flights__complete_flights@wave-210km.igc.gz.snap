@@ -11,12 +11,12 @@ input_file: tests/flights/wave-210km.igc.gz
   fix  8035   44.36525     6.34778   4060 m
   fix 13897   44.41323     5.67945   2583 m
   fix 14622   44.43320     6.08225   1139 m
-3 turnpoints: 173.03 km
-  fix   770   44.31500     6.01305   2145 m
+3 turnpoints: 173.05 km
+  fix   772   44.31475     6.01337   2152 m
   fix  6581   44.56525     5.74930   4487 m
   fix  8035   44.36525     6.34778   4060 m
   fix 13897   44.41323     5.67945   2583 m
-  fix 14619   44.43170     6.08190   1147 m
+  fix 14618   44.43123     6.08167   1152 m
 FAI triangle: 98.77 km
   fix     0   44.45712     6.04038    565 m
   fix   941   44.31498     6.00825   2379 m
@@ -45,7 +45,7 @@ speed, 3 turnpoints: 125.22 km
   fix  8034   44.36540     6.34783   4062 m
   fix  9211   44.35127     6.09902   3781 m
 WeGlide Free: 239.20 points, FAI triangle
-DMSt free flight: 173.03 points, 3 turnpoints
+DMSt free flight: 173.05 points, 3 turnpoints
 OLC Plus: 247.95 points
 WeGlide Speed: 54.04 points
 Speed-OLC: 62.61 points

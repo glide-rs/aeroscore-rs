@@ -3,16 +3,16 @@ source: tests/recorded_flights.rs
 expression: describe(&routes)
 input_file: tests/flights/altitude-rule-1605km.igc.gz
 ---
-5 turnpoints: 1605.24 km
-  fix   505  -26.50005   151.88645   1490 m
+5 turnpoints: 1605.26 km
+  fix   506  -26.49977   151.88660   1492 m
   fix  9506  -28.36477   150.00068   1439 m
   fix 11678  -27.99780   148.66233   1443 m
   fix 22724  -32.17375   145.79077   3326 m
   fix 37631  -36.98892   145.72088   2234 m
   fix 40552  -36.40657   146.31907    453 m
-  fix 41548  -36.55973   146.01670    491 m
-3 turnpoints: 1535.63 km
-  fix   494  -26.50302   151.88473   1474 m
+  fix 41547  -36.55945   146.01665    492 m
+3 turnpoints: 1535.66 km
+  fix   495  -26.50275   151.88488   1475 m
   fix  9505  -28.36467   150.00102   1434 m
   fix 12061  -28.11043   148.42563   1452 m
   fix 37629  -36.98862   145.72002   2236 m
@@ -44,8 +44,8 @@ speed, 3 turnpoints: 408.95 km
   fix 11672  -27.99653   148.66652   1432 m
   fix 13843  -28.67183   147.71037   1813 m
   fix 16714  -29.87377   147.08117   2559 m
-WeGlide Free: 1618.85 points, out-and-return
+WeGlide Free: 1618.87 points, out-and-return
 DMSt free flight: 1702.74 points, straight line
-OLC Plus: 1994.91 points
+OLC Plus: 1994.93 points
 WeGlide Speed: 201.88 points
 Speed-OLC: 204.47 points

@@ -116,7 +116,7 @@ fn assert_valid(routes: &ProjectedRoutes, fixes: &[Fix], real: [f64; 2], name: &
         assert_le!(points.len(), max_points, "{name}");
 
         let [start, finish] = [points[0], points[points.len() - 1]];
-        assert!(start.altitude() < finish.altitude() + 1000, "{name}");
+        assert!(start.altitude() <= finish.altitude() + 1000, "{name}");
         let legs = points.windows(2);
         let length: f64 = legs.map(|leg| ellipsoid.distance(&leg[0], &leg[1])).sum();
         assert_le!((route.distance() - length).abs(), 1e-6, "{name}");
@@ -294,12 +294,12 @@ fn project_while_continues_the_same_plan() {
     assert_matches!(optimizer.project_while(glide, || false), Solution::Final(_));
 }
 
-/// The start is 1,049 m above the last fix, so no real route can use it.
+/// The start is 1,000 m above the last fix, so the finish cannot be lower.
 ///
 /// The best finish is the point where the descent starts, or directly after it.
 #[test]
 fn finish_where_the_descent_starts() {
-    let fixes = [fix(0., 0., 2049), fix(0., 1.8, 1050)];
+    let fixes = [fix(0., 0., 2050), fix(0., 1.8, 1050)];
     let glide = FinalGlide::new(0., 0., 0, 40.).unwrap();
     let routes = optimizer(&fixes).project(glide);
     let [route, _] = projected(&routes);
@@ -318,16 +318,16 @@ fn finish_where_the_descent_starts() {
 
 /// The best route of a flight with one fix is a part of the way home.
 #[test]
-fn loss_of_999_meters() {
+fn loss_of_1000_meters() {
     let fixes = [fix(0., 0., 1514)];
     let glide = FinalGlide::new(0., 0.544, 0, 40.).unwrap();
     let routes = optimizer(&fixes).project(glide);
     for route in projected(&routes) {
-        assert_le!((route.distance() - 999. * 40.).abs(), 0.01);
+        assert_le!((route.distance() - 1000. * 40.).abs(), 0.01);
         let ProjectedPoint::Glide(finish) = route.points()[1] else {
             panic!("the finish is not on the way home");
         };
-        assert_eq!(finish.altitude(), 515);
+        assert_eq!(finish.altitude(), 514);
     }
 }
 
@@ -345,14 +345,14 @@ fn way_home_without_a_longer_route() {
 }
 
 /// No start is low enough for a finish at home, so the route must finish before
-/// the glider is below 2,001 m.
+/// the glider is below 2,000 m.
 #[test]
 fn no_valid_start_for_the_arrival() {
     let fixes = [fix(0., 0., 3000), fix(0., 1., 3000)];
     let glide = FinalGlide::new(0., 1.5, 500, 10.).unwrap();
     let routes = optimizer(&fixes).project(glide);
     for route in projected(&routes) {
-        let expected = 1.5 * 111_319.491 - 1501. * 10.;
+        let expected = 1.5 * 111_319.491 - 1500. * 10.;
         assert_le!((route.distance() - expected).abs(), 0.01);
         assert_valid(&routes, &fixes, real_distances(&fixes), "high start");
     }
