@@ -18,6 +18,11 @@ one GPS fix at a time and can ask for the best routes after each of them. This
 usually takes much less than a millisecond, also on a phone. The distances are
 within 1 m of the best possible route.
 
+You can try it with your own flight in the [demo]. Drop an IGC file on the page,
+and your browser shows the routes on a map.
+
+[demo]: https://glide-rs.github.io/aeroscore-rs/
+
 
 Usage
 ------------------------------------------------------------------------------
