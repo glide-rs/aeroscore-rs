@@ -4,6 +4,7 @@ version = "0.0.0"
 description = "Algorithms for Glider Pilots"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
+keywords = ["gliding", "olc", "weglide", "soaring"]
 edition = "2024"
 # `tests` and `benches` are not in this list. The recorded flights need several
 # megabytes, and the benchmarks read them.
