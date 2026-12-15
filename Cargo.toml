@@ -16,6 +16,8 @@ geographiclib-rs = { version = "0.2.7", default-features = false }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+anstream = "=1.0.1"
+anstyle = "=1.0.15"
 claims = "=0.8.0"
 criterion = "=0.8.2"
 flate2 = "=1.1.11"
