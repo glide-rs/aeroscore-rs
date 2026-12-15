@@ -166,13 +166,15 @@
 <script type="module">
 const { name, glideRatio, fixes, times, moments } = JSON.parse(document.getElementById('data').textContent);
 
+// The points of a contest are the sum of its parts. Each part has the points for
+// each kilometer of some routes, and only the route with the most points counts.
 const CONTESTS = {
-  weglideFree: 'WeGlide Free',
-  dmstFree: 'DMSt Free',
-  olcPlus: 'OLC Plus',
-  weglideSpeed: 'WeGlide Speed',
-  dmstLeague: 'DMSt League',
-  speedOlc: 'Speed-OLC',
+  weglideFree: { name: 'WeGlide Free', parts: [{ free5: 1 }, { outAndReturn: 0.2, triangle: 0.3 }] },
+  dmstFree: { name: 'DMSt Free', parts: [{ free3: 1, outAndReturn: 1.3, triangle: 1.4, straightLine: 1.3 }] },
+  olcPlus: { name: 'OLC Plus', parts: [{ free5: 1 }, { olcDistance: 0.3 }, { triangle: 0.3 }] },
+  weglideSpeed: { name: 'WeGlide Speed', parts: [{ speed2: 0.5 }] },
+  dmstLeague: { name: 'DMSt League', parts: [{ speed2: 0.5 }] },
+  speedOlc: { name: 'Speed-OLC', parts: [{ speed3: 0.5 }] },
 };
 const ROUTES = {
   free5: { name: 'Free, 5 turnpoints', color: 'free' },
@@ -244,10 +246,35 @@ function nearestMoment(time) {
   return best;
 }
 
-/** Returns the routes of the selected contest, or the selected route. */
+/** Returns the parts of the selected contest, or a single part for a route. */
+function selectedParts() {
+  return CONTESTS[selection]?.parts ?? [{ [selection]: 1 }];
+}
+
+/**
+ * Returns the route of a part with the most points at a moment.
+ *
+ * With projections, this is the best route after the glider completes them. It
+ * can differ from the flown one. For example, a small triangle can count during
+ * a long out-and-return.
+ */
+function bestRoute(moment, part, hasProjections) {
+  const routes = Object.entries(part).map(([key, factor]) => {
+    const flown = moment.routes[key]?.distance ?? 0;
+    const projected = hasProjections ? moment.projections[key]?.distance ?? 0 : 0;
+    const kilometers = Math.max(flown, projected) / 1000;
+    return { key, kilometers, points: factor * kilometers };
+  });
+  return routes.reduce((best, route) => (route.points > best.points ? route : best));
+}
+
+/** Returns the flown and the projected routes of the selection. */
 function shownRoutes(moment) {
-  if (selection in ROUTES) return [selection];
-  return moment.scores[selection]?.routes ?? [];
+  const keys = hasProjections => selectedParts().map(part => bestRoute(moment, part, hasProjections).key);
+  return {
+    flown: keys(false),
+    projected: $('#projections').checked ? keys(true).filter(key => moment.projections[key]) : [],
+  };
 }
 
 // Panel
@@ -265,7 +292,8 @@ function fillRows(table, entries, cells) {
   }));
 }
 
-function updatePanel(moment, shown) {
+function updatePanel(moment, { flown, projected }) {
+  const shown = [...new Set([...flown, ...projected])];
   const altitude = fixes[moment.fix][2];
   $('#time').textContent = `${utc(times[moment.fix])} UTC`;
   $('#altitude').textContent = `at ${m(altitude)}`;
@@ -276,17 +304,17 @@ function updatePanel(moment, shown) {
     row.classList.toggle('shown', shown.includes(key));
     row.querySelector('button').setAttribute('aria-pressed', key === selection);
     const values = key in CONTESTS
-      ? [moment.scores[key]?.points.toFixed(2)]
+      ? [moment.scores[key]?.toFixed(2)]
       : [moment.routes[key], moment.projections[key]].map(route => route && km(route.distance));
     values.forEach((value, i) => { row.cells[i + 1].textContent = value ?? '–'; });
   }
 
   $('#details').innerHTML = shown.map(key => {
     const route = moment.routes[key];
-    const projection = moment.projections[key];
     return `<h3><span class="swatch" style="--color: ${color(key)}"></span>${ROUTES[key].name}</h3>`
-      + (route ? routeDetails(key, route) : '<p class="muted">Not flown yet</p>')
-      + (projection && $('#projections').checked ? projectionDetails(moment, projection, altitude) : '');
+      + (route && flown.includes(key) ? routeDetails(key, route) : '')
+      + (route ? '' : '<p class="muted">Not flown yet</p>')
+      + (projected.includes(key) ? projectionDetails(moment, moment.projections[key], altitude) : '');
   }).join('');
 }
 
@@ -460,7 +488,7 @@ function labeledPoints(key, { start, points, finish }) {
   return [[start, 'S'], ...turnpoints.map((point, i) => [point, i + 1]), [finish, 'F']];
 }
 
-function updateMap(moment, shown) {
+function updateMap(moment, { flown, projected }) {
   const position = fixes[moment.fix];
   const previous = fixes[Math.max(0, moment.fix - 5)];
   const east = (position[1] - previous[1]) * Math.cos(position[0] * Math.PI / 180);
@@ -472,18 +500,19 @@ function updateMap(moment, shown) {
   const [routes, projections, ways, circles] = [[], [], [], []];
   addMarker(fixes[0], 'H', null, 'home');
 
-  for (const key of shown) {
+  for (const key of flown) {
     const properties = { color: color(key) };
     const route = moment.routes[key];
-    if (route) {
-      const path = key === 'triangle' ? [...route.points, route.points[0]] : route.points;
-      routes.push(feature(greatCircles(path.map(i => fixes[i])), properties));
-      for (const [point, label] of labeledPoints(key, route)) addMarker(fixes[point], label, key);
-      if (isClosed(key)) circles.push(feature(closingCircle(fixes[route.start]), properties));
-    }
+    if (!route) continue;
+    const path = key === 'triangle' ? [...route.points, route.points[0]] : route.points;
+    routes.push(feature(greatCircles(path.map(i => fixes[i])), properties));
+    for (const [point, label] of labeledPoints(key, route)) addMarker(fixes[point], label, key);
+    if (isClosed(key)) circles.push(feature(closingCircle(fixes[route.start]), properties));
+  }
 
+  for (const key of projected) {
+    const properties = { color: color(key) };
     const projection = moment.projections[key];
-    if (!projection || !$('#projections').checked) continue;
     const points = projection.points.map(i => fixes[i]);
     if (isClosed(key)) {
       const start = fixes[projection.start];
@@ -559,46 +588,60 @@ function polyline(points, attributes) {
   return `<path d="${path}" fill="none" stroke-linejoin="round" ${attributes}/>`;
 }
 
-function updateChart(moment, shown) {
+/** Returns the best route of a part at each moment of the flight. */
+function distanceSeries(part, hasProjections) {
+  return moments.map((moment, i) => ({
+    ...bestRoute(moment, part, hasProjections),
+    time: momentTime(i),
+    hasProjections,
+  }));
+}
+
+/** Returns a line that has the color of the best route at each moment. */
+function seriesLines(series, y) {
+  const style = series[0].hasProjections ? 'stroke-width="1.5" stroke-dasharray="5 3"' : 'stroke-width="2"';
+  return [...new Set(series.map(route => color(route.key)))].map(stroke => {
+    // The line also includes the first point of the next color.
+    const points = series.map((route, i) => (
+      color(route.key) === stroke || (i > 0 && color(series[i - 1].key) === stroke)
+        ? [timeX(route.time), y(route.kilometers)]
+        : null
+    ));
+    return polyline(points, `stroke="${stroke}" ${style}`);
+  }).join('');
+}
+
+function updateChart(moment, { flown }) {
   const height = svg.clientHeight;
   const bottom = height - margin.bottom;
   const middle = (margin.top + bottom - margin.gap) / 2;
   const now = times[moment.fix];
-  const projections = $('#projections').checked;
 
   const altitudes = pane('Altitude in m', fixes.map(fix => fix[2]), margin.top, middle);
   const stride = Math.ceil(fixes.length / 4000);
   const profile = fixes.map((fix, i) => [times[i], fix[2]]).filter((_, i) => i % stride === 0);
   const trace = points => points.map(([time, altitude]) => [timeX(time), altitudes.y(altitude)]);
 
-  const windows = shown.filter(key => isSpeed(key) && moment.routes[key]).map(key => {
+  const windows = flown.filter(key => isSpeed(key) && moment.routes[key]).map(key => {
     const start = times[moment.routes[key].start];
     const end = Math.min(start + SPEED_DURATION, lastTime);
     return `<rect x="${timeX(start)}" y="${margin.top}" width="${timeX(end) - timeX(start)}" height="${middle - margin.top}" fill="${color(key)}" opacity=".12"/>`;
   });
-  const points = shown.filter(key => moment.routes[key]).map(key => (
-    routePoints(key, moment.routes[key], altitudes.y, shown.length === 1)
+  const routes = flown.filter(key => moment.routes[key]).map(key => (
+    routePoints(key, moment.routes[key], altitudes.y, flown.length === 1)
   ));
 
-  const distances = key => moments.map(({ routes, projections: projected }) => ({
-    flown: routes[key]?.distance,
-    projected: projections ? projected[key]?.distance : undefined,
-  }));
-  const series = shown.map(key => ({ key, values: distances(key) }));
-  const kilometers = series.flatMap(({ values }) => values.flatMap(({ flown, projected }) => [flown ?? 0, projected ?? 0]));
-  const distance = pane('Distance in km', kilometers.map(value => value / 1000), middle + margin.gap, bottom);
-  const line = (values, name, attributes) => polyline(values.map((value, i) => (
-    value[name] == null ? null : [timeX(momentTime(i)), distance.y(value[name] / 1000)]
-  )), attributes);
+  const series = selectedParts().flatMap(part => [
+    ...($('#projections').checked ? [distanceSeries(part, true)] : []),
+    distanceSeries(part, false),
+  ]);
+  const distances = pane('Distance in km', series.flat().map(route => route.kilometers), middle + margin.gap, bottom);
 
-  svg.innerHTML = altitudes.grid + distance.grid + timeGrid(bottom) + windows.join('')
+  svg.innerHTML = altitudes.grid + distances.grid + timeGrid(bottom) + windows.join('')
     + polyline(trace(profile), 'stroke="#bbb"')
     + polyline(trace(profile.filter(([time]) => time <= now)), 'stroke="#191919"')
-    + points.join('')
-    + series.map(({ key, values }) => (
-      line(values, 'projected', `stroke="${color(key)}" stroke-width="1.5" stroke-dasharray="5 3"`)
-      + line(values, 'flown', `stroke="${color(key)}" stroke-width="2"`)
-    )).join('')
+    + routes.join('')
+    + series.map(values => seriesLines(values, distances.y)).join('')
     + `<line x1="${timeX(now)}" x2="${timeX(now)}" y1="${margin.top}" y2="${bottom}" stroke="#191919"/>`;
 }
 
@@ -660,7 +703,7 @@ document.title = `${name} · aeroscore`;
 $('#name').textContent = name;
 $('#flight').textContent = `${new Date(firstTime * 1000).toISOString().slice(0, 10)}, ${utc(firstTime)} to ${utc(lastTime)} UTC`;
 $('#assumptions').textContent = `Free routes: the glider flies to the first fix (H) with a glide ratio of ${glideRatio} and arrives at its altitude. Triangle and out-and-return: the glider flies back to the start (S).`;
-fillRows('#contests', CONTESTS, key => `<td><button type="button">${CONTESTS[key]}</button></td><td></td>`);
+fillRows('#contests', CONTESTS, key => `<td><button type="button">${CONTESTS[key].name}</button></td><td></td>`);
 fillRows('#routes', ROUTES, key => `<td><span class="swatch" style="--color: ${color(key)}"></span><button type="button">${ROUTES[key].name}</button></td><td></td><td></td>`);
 
 map.touchZoomRotate.disableRotation();
