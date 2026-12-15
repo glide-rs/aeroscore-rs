@@ -15,12 +15,12 @@
 //! fixes, so aerotows and engine runs can increase the scores.
 
 use aeroscore::{
-    AreaBonus, ClosingRoute, ContestOptimizer, DmstFreeRoute, FinalGlide, Fix, Line, OutAndReturn,
-    ProjectedPoint, ProjectedRoute, Route, RoutePoint, Routes, Triangle,
+    ClosingRoute, ContestOptimizer, FinalGlide, Fix, Line, OutAndReturn, ProjectedPoint,
+    ProjectedRoute, Route, RoutePoint, Routes, Triangle,
 };
 use anstream::{eprintln, println};
 use geographiclib_rs::{Geodesic, InverseGeodesic};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::{env, fs, iter};
@@ -202,47 +202,16 @@ fn closing_route(route: &ClosingRoute) -> Value {
     })
 }
 
-/// Returns the points of each contest, and the routes that they come from.
+/// Returns the points of each contest.
 fn scores(routes: &Routes) -> Value {
-    let mut scores = Map::new();
-    let mut add = |contest: &str, points: f64, routes: &[&str]| {
-        let score = json!({ "points": centimeters(points), "routes": routes });
-        scores.insert(contest.into(), score);
-    };
-    if let Some(score) = routes.weglide() {
-        let bonus = match score.area_bonus() {
-            AreaBonus::Triangle(_) => "triangle",
-            AreaBonus::OutAndReturn(_) => "outAndReturn",
-        };
-        add("weglideFree", score.points(), &["free5", bonus]);
-    }
-    if let Some(score) = routes.dmst_free() {
-        let route = match score.route() {
-            DmstFreeRoute::FreeDistance(_) => "free3",
-            DmstFreeRoute::Triangle(_) => "triangle",
-            DmstFreeRoute::OutAndReturn(_) => "outAndReturn",
-            DmstFreeRoute::StraightLine(_) => "straightLine",
-        };
-        add("dmstFree", score.points(), &[route]);
-    }
-    if let Some(score) = routes.olc_plus() {
-        let triangle = score.triangle().map(|_| "triangle");
-        let routes: Vec<_> = ["free5", "olcDistance"]
-            .into_iter()
-            .chain(triangle)
-            .collect();
-        add("olcPlus", score.points(), &routes);
-    }
-    if let Some(score) = routes.weglide_speed() {
-        add("weglideSpeed", score.points(), &["speed2"]);
-    }
-    if let Some(score) = routes.dmst_speed() {
-        add("dmstLeague", score.points(), &["speed2"]);
-    }
-    if let Some(score) = routes.speed_olc() {
-        add("speedOlc", score.points(), &["speed3"]);
-    }
-    scores.into()
+    json!({
+        "weglideFree": routes.weglide().map(|score| centimeters(score.points())),
+        "dmstFree": routes.dmst_free().map(|score| centimeters(score.points())),
+        "olcPlus": routes.olc_plus().map(|score| centimeters(score.points())),
+        "weglideSpeed": routes.weglide_speed().map(|score| centimeters(score.points())),
+        "dmstLeague": routes.dmst_speed().map(|score| centimeters(score.points())),
+        "speedOlc": routes.speed_olc().map(|score| centimeters(score.points())),
+    })
 }
 
 /// Returns the latitude, the longitude, and the altitude of a fix.
