@@ -1,0 +1,22 @@
+[package]
+name = "aeroscore-web"
+version = "0.0.0"
+description = "Shows the best routes of an IGC file on a map in the browser"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/glide-rs/aeroscore-rs"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aeroscore = { path = ".." }
+anstream = "=1.0.1"
+flate2 = "=1.1.11"
+geographiclib-rs = { version = "0.2.7", default-features = false }
+igcfile = { version = "=0.1.0", features = ["jiff"] }
+jiff = "=1.1.1"
+js-sys = "=0.3.107"
+serde_json = "=1.0.157"
+wasm-bindgen = "=0.2.130"

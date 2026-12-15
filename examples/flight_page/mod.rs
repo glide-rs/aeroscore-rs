@@ -19,8 +19,13 @@ const GLIDE_RATIO: f64 = 45.;
 
 /// Returns the HTML of the page, with `name` as its heading.
 ///
-/// The first fix is the home for the projections.
-pub fn render(name: &str, fixes: &[Fix]) -> Result<String, Box<dyn Error>> {
+/// The first fix is the home for the projections. `on_progress` receives the
+/// completed share of the calculation, from 0 to 1.
+pub fn render(
+    name: &str,
+    fixes: &[Fix],
+    mut on_progress: impl FnMut(f64),
+) -> Result<String, Box<dyn Error>> {
     let home = fixes.first().ok_or("the file contains no valid fixes")?;
     let (latitude, longitude) = (home.latitude(), home.longitude());
     let glide = FinalGlide::new(latitude, longitude, home.altitude(), GLIDE_RATIO)?;
@@ -38,6 +43,7 @@ pub fn render(name: &str, fixes: &[Fix]) -> Result<String, Box<dyn Error>> {
         if fix.time() >= next_moment || i == fixes.len() - 1 {
             moments.push(moment(&mut optimizer, glide, track.len() - 1));
             next_moment = fix.time() + INTERVAL;
+            on_progress((i + 1) as f64 / fixes.len() as f64);
         }
     }
 

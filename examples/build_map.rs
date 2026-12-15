@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let fixes = common::parse_fixes(&path, fs::read(&path)?)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let page = flight_page::render(&name, &fixes)?;
+    let page = flight_page::render(&name, &fixes, |_| {})?;
 
     let page_path = page_path(&path);
     fs::write(&page_path, page)?;

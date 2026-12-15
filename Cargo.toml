@@ -11,6 +11,9 @@ rust-version = "1.88"
 # megabytes, and the benchmarks read them.
 include = ["/src/**/*", "/README.md", "/LICENSE-*"]
 
+[workspace]
+members = ["web"]
+
 [dependencies]
 geographiclib-rs = { version = "0.2.7", default-features = false }
 thiserror = "2.0.21"
