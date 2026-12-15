@@ -80,8 +80,11 @@ const SPARSE_ALIGNMENT: usize = 16;
 const MAX_DETOUR: f64 = 0.02;
 
 /// Rows that start at the first fix round their ceiling up with this mask, so
-/// ceilings inside a band of 8 m share one row.
-const CEILING_MASK: i32 = 7;
+/// ceilings inside a band of 32 m share one row.
+///
+/// On a long final glide, each new finish has a slightly lower ceiling. With
+/// narrower bands, most finishes then calculate a new row.
+const CEILING_MASK: i32 = 31;
 
 /// The length in meters of a prefix with an invalid start.
 ///
