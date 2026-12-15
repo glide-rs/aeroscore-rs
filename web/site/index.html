@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Shows the best WeGlide, DMSt, and OLC routes of an IGC file on a map.">
+<title>aeroscore demo</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --ink: #191919;
+    --muted: #666;
+    --line: #e3e3e0;
+    --accent: #257de0;
+    --selected: #eef4fc;
+    --bad: #c62828;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    margin: 0;
+    background: #fff;
+    color: var(--ink);
+    font: 14px/1.45 system-ui, sans-serif;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    align-items: center;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  h1 { margin: 0; font-size: 16px; }
+  h2 { margin: 0; font-size: 22px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  #error { color: var(--bad); font-weight: 600; overflow-wrap: anywhere; }
+  header a { margin-left: auto; color: var(--ink); }
+  header svg { display: block; }
+
+  main {
+    display: grid;
+    flex: 1;
+    gap: 12px;
+    place-content: center;
+    justify-items: center;
+    margin: 16px;
+    padding: 16px;
+    border: 2px dashed var(--line);
+    border-radius: 8px;
+    text-align: center;
+  }
+  .dragging main { border-color: var(--accent); background: var(--selected); }
+
+  .button {
+    padding: 6px 14px;
+    border-radius: 4px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .button:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+  header .button { padding-block: 2px; }
+
+  progress { width: min(320px, 100%); accent-color: var(--accent); }
+  iframe { flex: 1; min-height: 0; border: 0; }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  @media (max-width: 800px) {
+    header p { order: 1; flex-basis: 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>aeroscore demo</h1>
+  <label class="button" id="reopen" hidden>Open another file<input class="visually-hidden" type="file"></label>
+  <p class="muted">Aerotows and engine runs are not excluded and can increase the scores.</p>
+  <a href="https://github.com/glide-rs/aeroscore-rs" aria-label="aeroscore on GitHub" title="aeroscore on GitHub">
+    <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+  </a>
+</header>
+
+<main>
+  <h2 id="status" role="status">Drop an IGC file here</h2>
+  <p id="error" role="alert"></p>
+  <label class="button" id="open">Choose a file<input class="visually-hidden" type="file"></label>
+  <progress id="progress" aria-label="Calculation" hidden></progress>
+  <p class="muted">See the best WeGlide, DMSt, and OLC routes at each moment of the flight.<br>Your browser calculates them, without an upload of the file.</p>
+</main>
+
+<iframe title="Routes of the flight" hidden></iframe>
+
+<script type="module">
+const main = $('main');
+const frame = $('iframe');
+let worker;
+let pageUrl;
+
+function $(selector) {
+  return document.querySelector(selector);
+}
+
+function open(file) {
+  // A new worker also stops the calculation for the previous file.
+  worker?.terminate();
+  worker = new Worker('worker.js', { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if ('progress' in data) $('#progress').value = data.progress;
+    else if ('page' in data) showPage(file.name, data.page);
+    else showError(file.name, data.error);
+  };
+  worker.onerror = () => showError(file.name, 'the calculation could not start');
+  worker.postMessage(file);
+
+  showMain(`Calculating the routes of ${file.name}`);
+  $('#open').hidden = true;
+  $('#progress').hidden = false;
+  $('#progress').removeAttribute('value');
+}
+
+function showMain(status, error = '') {
+  main.hidden = false;
+  frame.hidden = true;
+  $('#reopen').hidden = true;
+  $('#open').hidden = false;
+  $('#progress').hidden = true;
+  $('#status').textContent = status;
+  $('#error').textContent = error;
+  document.title = 'aeroscore demo';
+}
+
+function showError(name, message) {
+  worker.terminate();
+  showMain('Drop an IGC file here', `${name}: ${message}`);
+}
+
+function showPage(name, page) {
+  worker.terminate();
+  URL.revokeObjectURL(pageUrl);
+  // The page changes its own URL, which a `srcdoc` document cannot do.
+  pageUrl = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+  // The map needs the size of the frame when it starts.
+  main.hidden = true;
+  frame.hidden = false;
+  frame.src = pageUrl;
+  $('#reopen').hidden = false;
+  document.title = `${name} · aeroscore`;
+}
+
+function acceptDrops(target) {
+  target.addEventListener('dragover', event => {
+    event.preventDefault();
+    document.body.classList.add('dragging');
+  });
+  target.addEventListener('dragleave', () => document.body.classList.remove('dragging'));
+  target.addEventListener('drop', event => {
+    event.preventDefault();
+    document.body.classList.remove('dragging');
+    const [file] = event.dataTransfer.files;
+    if (file) open(file);
+  });
+}
+
+acceptDrops(window);
+// The window does not receive the drag events of the frame.
+frame.onload = () => acceptDrops(frame.contentWindow);
+
+for (const input of document.querySelectorAll('input')) {
+  input.onchange = () => {
+    const [file] = input.files;
+    // Without this, the same file does not cause another `change` event.
+    input.value = '';
+    if (file) open(file);
+  };
+}
+</script>
+</body>
+</html>

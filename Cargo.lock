@@ -28,6 +28,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aeroscore-web"
+version = "0.0.0"
+dependencies = [
+ "aeroscore",
+ "anstream",
+ "flate2",
+ "geographiclib-rs",
+ "igcfile",
+ "jiff",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
