@@ -7,6 +7,7 @@ use crate::{
     ClosingRoute, ClosingRoutes, FinalGlide, Fix, ProjectedPoint, ProjectedRoute, ProjectedRoutes,
     RouteSet,
 };
+use std::fmt;
 use thiserror::Error;
 
 /// Finds the best contest routes of a flight while it is in progress.
@@ -663,6 +664,17 @@ impl ContestOptimizer {
     }
 }
 
+/// Shows the selection and the number of fixes, but not the fixes and the state
+/// of the searches, which can have millions of values.
+impl fmt::Debug for ContestOptimizer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContestOptimizer")
+            .field("selected", &self.selected)
+            .field("fix_count", &self.fixes.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The error of [`ContestOptimizer::push()`] for a fix that is older than the
 /// previous one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -988,6 +1000,17 @@ mod tests {
             };
             assert_le!(difference.abs(), tolerance, "{context}");
         }
+    }
+
+    #[test]
+    fn debug() {
+        let mut optimizer = ContestOptimizer::new(RouteSet::TRIANGLE);
+        optimizer.push(fix(50., 6., 200)).unwrap();
+        optimizer.push(fix(51., 6., 200)).unwrap();
+        assert_eq!(
+            format!("{optimizer:?}"),
+            "ContestOptimizer { selected: RouteSet(TRIANGLE), fix_count: 2, .. }"
+        );
     }
 
     #[test]
