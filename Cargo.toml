@@ -1,7 +1,7 @@
 [package]
 name = "aeroscore"
 version = "0.0.0"
-description = "Algorithms for Glider Pilots"
+description = "WeGlide, DMSt, and OLC scores for glider flights: free distance, FAI triangles, and speed routes"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/glide-rs/aeroscore-rs"
 keywords = ["gliding", "olc", "weglide", "soaring"]
