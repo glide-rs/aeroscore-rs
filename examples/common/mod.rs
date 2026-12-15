@@ -1,4 +1,4 @@
-//! Reads IGC files for the examples.
+//! Parses IGC files for the examples.
 
 use aeroscore::Fix;
 use anstream::eprintln;
@@ -6,17 +6,16 @@ use flate2::read::GzDecoder;
 use igcfile::{Policy, Reader, Record};
 use jiff::Timestamp;
 use std::error::Error;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
-use std::{fs, io};
 
 /// Returns the valid fixes of an IGC file, and prints a warning for each line
 /// that is not readable.
 ///
-/// The file can be compressed with gzip.
-pub fn read_fixes(path: &Path) -> Result<Vec<Fix>, Box<dyn Error>> {
+/// The content must be compressed with gzip if the extension of `path` is `gz`.
+pub fn parse_fixes(path: &Path, content: Vec<u8>) -> Result<Vec<Fix>, Box<dyn Error>> {
     let mut records = Vec::new();
-    for line in Reader::new(read_file(path)?, Policy::lenient()) {
+    for line in Reader::new(decompress(path, content)?, Policy::lenient()) {
         let line = match line {
             Ok(line) => line,
             Err(error) => {
@@ -48,8 +47,7 @@ pub fn read_fixes(path: &Path) -> Result<Vec<Fix>, Box<dyn Error>> {
 }
 
 /// Returns the content of a file, decompressed if its extension is `gz`.
-fn read_file(path: &Path) -> io::Result<Vec<u8>> {
-    let content = fs::read(path)?;
+fn decompress(path: &Path, content: Vec<u8>) -> io::Result<Vec<u8>> {
     if path.extension().is_none_or(|extension| extension != "gz") {
         return Ok(content);
     }
