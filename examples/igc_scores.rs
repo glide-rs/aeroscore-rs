@@ -12,9 +12,9 @@ use aeroscore::{AreaBonus, ContestOptimizer, DmstFreeRoute, Fix, Route, RoutePoi
 use anstream::{eprintln, print, println};
 use anstyle::Style;
 use jiff::Timestamp;
-use std::env;
 use std::error::Error;
 use std::path::PathBuf;
+use std::{env, fs};
 
 mod common;
 
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args_os().nth(1).map(PathBuf::from);
     let path = path.ok_or("missing argument: path of the IGC file")?;
 
-    let fixes = common::read_fixes(&path)?;
+    let fixes = common::parse_fixes(&path, fs::read(&path)?)?;
     let (Some(first), Some(last)) = (fixes.first(), fixes.last()) else {
         return Err("the file contains no valid fixes".into());
     };
