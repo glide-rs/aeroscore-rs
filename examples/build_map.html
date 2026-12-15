@@ -532,7 +532,7 @@ function pane(title, values, top, bottom) {
   let grid = `<text x="${margin.left}" y="${top - 7}">${title}</text>`;
   for (let value = Math.ceil(low / step) * step; value <= high; value += step) {
     grid += `<line x1="${margin.left}" x2="${svg.clientWidth - margin.right}" y1="${y(value)}" y2="${y(value)}" stroke="#e3e3e0"/>`;
-    grid += `<text x="${margin.left - 6}" y="${y(value) + 4}" text-anchor="end">${value.toLocaleString('en')}</text>`;
+    grid += `<text x="${margin.left - 6}" y="${y(value) + 4}" text-anchor="end">${(value || 0).toLocaleString('en')}</text>`;
   }
   return { grid, y };
 }
