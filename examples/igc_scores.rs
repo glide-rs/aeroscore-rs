@@ -11,13 +11,12 @@
 use aeroscore::{AreaBonus, ContestOptimizer, DmstFreeRoute, Fix, Route, RoutePoint, Routes};
 use anstream::{eprintln, print, println};
 use anstyle::Style;
-use flate2::read::GzDecoder;
-use igcfile::{Policy, Reader, Record};
 use jiff::Timestamp;
+use std::env;
 use std::error::Error;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::path::PathBuf;
+
+mod common;
 
 const BOLD: Style = Style::new().bold();
 const DIMMED: Style = Style::new().dimmed();
@@ -26,7 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args_os().nth(1).map(PathBuf::from);
     let path = path.ok_or("missing argument: path of the IGC file")?;
 
-    let fixes = parse_fixes(read_file(&path)?)?;
+    let fixes = common::read_fixes(&path)?;
     let (Some(first), Some(last)) = (fixes.first(), fixes.last()) else {
         return Err("the file contains no valid fixes".into());
     };
@@ -177,50 +176,4 @@ fn clock(seconds: i32) -> String {
         minutes % 60,
         seconds % 60
     )
-}
-
-/// Returns the content of a file, decompressed if its extension is `gz`.
-fn read_file(path: &Path) -> io::Result<Vec<u8>> {
-    let content = fs::read(path)?;
-    if path.extension().is_none_or(|extension| extension != "gz") {
-        return Ok(content);
-    }
-    let mut decompressed = Vec::new();
-    GzDecoder::new(&content[..]).read_to_end(&mut decompressed)?;
-    Ok(decompressed)
-}
-
-/// Returns the valid fixes of an IGC file, and prints a warning for each line
-/// that is not readable.
-fn parse_fixes(content: Vec<u8>) -> Result<Vec<Fix>, Box<dyn Error>> {
-    let mut records = Vec::new();
-    for line in Reader::new(content, Policy::lenient()) {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) => {
-                eprintln!("Skipped {error}");
-                continue;
-            }
-        };
-        if let (Record::B(fix), Some(time)) = (line.record, line.timestamp)
-            && fix.valid
-        {
-            records.push((Timestamp::try_from(time)?, fix));
-        }
-    }
-
-    // All fixes must use the same altitude source. Loggers without a pressure
-    // sensor write zeros for the pressure altitude.
-    let has_pressure_altitude = records.iter().any(|(_, fix)| fix.pressure_altitude != 0);
-
-    let fixes = records.into_iter().map(|(time, fix)| {
-        let time = time.as_second().try_into()?;
-        let altitude = if has_pressure_altitude {
-            fix.pressure_altitude
-        } else {
-            fix.gnss_altitude
-        };
-        Ok(Fix::new(time, fix.lat(), fix.lon(), altitude.into())?)
-    });
-    fixes.collect()
 }
