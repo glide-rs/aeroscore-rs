@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aeroscore</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<style>
+  :root {
+    --ink: #191919;
+    --muted: #666;
+    --line: #e3e3e0;
+    --selected: #eef4fc;
+    --free: #257de0;
+    --closed: #f47230;
+    --straight: #00b894;
+    --speed: #6a4ce2;
+    --bad: #c62828;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    display: grid;
+    grid-template: minmax(0, 1fr) 270px / 370px minmax(0, 1fr);
+    height: 100dvh;
+    margin: 0;
+    background: #fff;
+    color: var(--ink);
+    font: 14px/1.45 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  aside {
+    grid-row: 1 / 3;
+    overflow-y: auto;
+    padding: 16px;
+    border-right: 1px solid var(--line);
+  }
+
+  h1 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+  h2 { margin: 20px 0 4px; font-size: 14px; }
+  h3 { margin: 16px 0 2px; font-size: 14px; }
+  p { margin: 4px 0; }
+  .muted, th { color: var(--muted); font-weight: 400; }
+  #time { font-size: 22px; font-weight: 600; }
+
+  table { width: 100%; margin-top: 12px; border-collapse: collapse; }
+  h3 + table, table + table { margin-top: 2px; }
+  td, th { padding: 3px 4px; text-align: right; vertical-align: top; white-space: nowrap; }
+  td:first-child, th:first-child { text-align: left; white-space: normal; }
+  #details td { white-space: normal; }
+  #details td:first-child { white-space: nowrap; }
+  tr.selected { background: var(--selected); }
+  tbody tr:has(button) { cursor: pointer; }
+  tbody tr:has(button):hover { background: #f4f4f2; }
+  tbody tr.selected:has(button):hover { background: var(--selected); }
+  tr.shown button { font-weight: 600; }
+
+  td button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .swatch {
+    display: inline-block;
+    width: 14px;
+    height: 4px;
+    margin-right: 7px;
+    border-radius: 2px;
+    vertical-align: middle;
+    background: var(--color);
+  }
+
+  .bad { color: var(--bad); font-weight: 600; }
+
+  #map { position: relative; min-height: 0; background: #f2f3f0; }
+
+  #options {
+    position: absolute;
+    z-index: 2;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 6px 10px;
+    border-radius: 4px;
+    background: #fff;
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 10%);
+  }
+
+  .marker {
+    display: grid;
+    place-items: center;
+    min-width: 19px;
+    height: 19px;
+    border: 2px solid var(--color);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--ink);
+    font: 600 11px/1 system-ui, sans-serif;
+    pointer-events: none;
+  }
+
+  .marker.projected { border-style: dashed; }
+  .marker.home { border-color: var(--ink); border-radius: 3px; }
+  .glider { z-index: 1; pointer-events: none; }
+
+  #chart {
+    border-top: 1px solid var(--line);
+    cursor: crosshair;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #chart svg { display: block; width: 100%; height: 100%; }
+  #chart text { fill: var(--muted); font-size: 11px; }
+  #chart .label { fill: var(--ink); font-weight: 600; text-anchor: middle; }
+
+  @media (max-width: 800px) {
+    body { grid-template: 55dvh 230px auto / minmax(0, 1fr); height: auto; }
+    aside { grid-row: 3; border: 0; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1 id="name"></h1>
+  <p class="muted" id="flight"></p>
+  <p><span id="time"></span> <span class="muted" id="altitude"></span></p>
+
+  <table id="contests">
+    <thead><tr><th>Contest</th><th>Points</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <table id="routes">
+    <thead><tr><th>Route</th><th>Flown</th><th>Projected</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <div id="details"></div>
+
+  <h2>Projections</h2>
+  <p class="muted" id="assumptions"></p>
+</aside>
+
+<div id="map">
+  <div id="options">
+    <button id="fit" type="button">Fit flight</button>
+    <label><input id="projections" type="checkbox" checked> Projections (dashed)</label>
+  </div>
+</div>
+
+<div id="chart" role="slider" tabindex="0" aria-label="Time in the flight" aria-valuemin="0"><svg></svg></div>
+
+<script id="data" type="application/json">{{DATA}}</script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js" integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin="anonymous"></script>
+<script type="module">
+const { name, glideRatio, fixes, times, moments } = JSON.parse(document.getElementById('data').textContent);
+
+const CONTESTS = {
+  weglideFree: 'WeGlide Free',
+  dmstFree: 'DMSt Free',
+  olcPlus: 'OLC Plus',
+  weglideSpeed: 'WeGlide Speed',
+  dmstLeague: 'DMSt League',
+  speedOlc: 'Speed-OLC',
+};
+const ROUTES = {
+  free5: { name: 'Free, 5 turnpoints', color: 'free' },
+  free3: { name: 'Free, 3 turnpoints', color: 'free' },
+  triangle: { name: 'FAI triangle', color: 'closed' },
+  outAndReturn: { name: 'Out-and-return', color: 'closed' },
+  straightLine: { name: 'Straight line', color: 'straight' },
+  olcDistance: { name: 'OLC Distance', color: 'straight' },
+  speed2: { name: 'Speed, 2 turnpoints', color: 'speed' },
+  speed3: { name: 'Speed, 3 turnpoints', color: 'speed' },
+};
+const CLOSING_DISTANCE = 1000;
+const MAX_ALTITUDE_LOSS = 1000;
+const SPEED_DURATION = 7200;
+const FIT_OPTIONS = { padding: 90 };
+
+const style = getComputedStyle(document.documentElement);
+const [firstTime, lastTime] = [times[0], times.at(-1)];
+
+// A contest or a route. The URL keeps it, so that a reload after a change of the
+// algorithm shows the same thing.
+const url = new URLSearchParams(location.hash.slice(1));
+let selection = url.get('show') in { ...CONTESTS, ...ROUTES } ? url.get('show') : 'weglideFree';
+let current = url.has('t') ? nearestMoment(firstTime + Number(url.get('t'))) : moments.length - 1;
+
+// Helpers
+
+function $(selector) {
+  return document.querySelector(selector);
+}
+
+function km(meters) {
+  return `${(meters / 1000).toFixed(1)}\u00a0km`;
+}
+
+function m(meters) {
+  return `${meters.toLocaleString('en')}\u00a0m`;
+}
+
+function utc(time) {
+  return new Date(time * 1000).toISOString().slice(11, 19);
+}
+
+function duration(seconds) {
+  return new Date(seconds * 1000).toISOString().slice(11, 19);
+}
+
+function color(key) {
+  return style.getPropertyValue(`--${ROUTES[key].color}`);
+}
+
+function isSpeed(key) {
+  return ROUTES[key].color === 'speed';
+}
+
+function isClosed(key) {
+  return ROUTES[key].color === 'closed';
+}
+
+function momentTime(index) {
+  return times[moments[index].fix];
+}
+
+function nearestMoment(time) {
+  let best = 0;
+  for (let i = 1; i < moments.length; i++) {
+    if (Math.abs(momentTime(i) - time) < Math.abs(momentTime(best) - time)) best = i;
+  }
+  return best;
+}
+
+/** Returns the routes of the selected contest, or the selected route. */
+function shownRoutes(moment) {
+  if (selection in ROUTES) return [selection];
+  return moment.scores[selection]?.routes ?? [];
+}
+
+// Panel
+
+function fillRows(table, entries, cells) {
+  $(`${table} tbody`).replaceChildren(...Object.keys(entries).map(key => {
+    const row = document.createElement('tr');
+    row.dataset.key = key;
+    row.innerHTML = cells(key);
+    row.onclick = () => {
+      selection = key;
+      update();
+    };
+    return row;
+  }));
+}
+
+function updatePanel(moment, shown) {
+  const altitude = fixes[moment.fix][2];
+  $('#time').textContent = `${utc(times[moment.fix])} UTC`;
+  $('#altitude').textContent = `at ${m(altitude)}`;
+
+  for (const row of document.querySelectorAll('#contests tbody tr, #routes tbody tr')) {
+    const { key } = row.dataset;
+    row.classList.toggle('selected', key === selection);
+    row.classList.toggle('shown', shown.includes(key));
+    row.querySelector('button').setAttribute('aria-pressed', key === selection);
+    const values = key in CONTESTS
+      ? [moment.scores[key]?.points.toFixed(2)]
+      : [moment.routes[key], moment.projections[key]].map(route => route && km(route.distance));
+    values.forEach((value, i) => { row.cells[i + 1].textContent = value ?? '–'; });
+  }
+
+  $('#details').innerHTML = shown.map(key => {
+    const route = moment.routes[key];
+    const projection = moment.projections[key];
+    return `<h3><span class="swatch" style="--color: ${color(key)}"></span>${ROUTES[key].name}</h3>`
+      + (route ? routeDetails(key, route) : '<p class="muted">Not flown yet</p>')
+      + (projection && $('#projections').checked ? projectionDetails(moment, projection, altitude) : '');
+  }).join('');
+}
+
+function routeDetails(key, route) {
+  const [startTime, finishTime] = [times[route.start], times[route.finish]];
+  const [startAltitude, finishAltitude] = [fixes[route.start][2], fixes[route.finish][2]];
+  const elapsed = finishTime - startTime;
+  const loss = startAltitude - finishAltitude;
+  const rows = [
+    ['Start', `${utc(startTime)} at ${m(startAltitude)}`],
+    ['Finish', `${utc(finishTime)} at ${m(finishAltitude)}`],
+    ['Legs', route.legs.map(leg => (leg / 1000).toFixed(1)).join(' + ')],
+  ];
+
+  if (isSpeed(key)) {
+    rows.push(['Duration, max. 2 h', duration(elapsed), elapsed <= SPEED_DURATION]);
+    rows.push(['Altitude loss, max. 0 m', m(loss), loss <= 0]);
+  } else if (key === 'olcDistance') {
+    rows.push(['Altitude loss, no limit', m(loss)]);
+  } else {
+    rows.push(['Altitude loss, max. 1000 m', m(loss), loss <= MAX_ALTITUDE_LOSS]);
+  }
+  if (isClosed(key)) {
+    rows.push(['Start to finish, max. 1 km', m(Math.round(route.gap)), route.gap <= CLOSING_DISTANCE]);
+  }
+  if (key === 'triangle') rows.push(...legChecks(route));
+  return detailTable(rows);
+}
+
+/** Checks the shares of the legs, with a tolerance for the rounded values. */
+function legChecks({ distance, legs }) {
+  const tolerance = 1e-6;
+  const [shortest, longest] = [Math.min(...legs) / distance, Math.max(...legs) / distance];
+  const isLarge = distance >= 500_000 && shortest < 0.28 - tolerance;
+  const percent = share => `${(share * 100).toFixed(2)} %`;
+  const minimum = isLarge ? 0.25 : 0.28;
+  const rows = [
+    [`Shortest leg, min. ${isLarge ? 25 : 28} %`, percent(shortest), shortest >= minimum - tolerance],
+  ];
+  if (isLarge) rows.push(['Longest leg, max. 45 %', percent(longest), longest <= 0.45 + tolerance]);
+  return rows;
+}
+
+function projectionDetails(moment, projection, altitude) {
+  if ('minFinishAltitude' in projection) {
+    const bearing = String(projection.bearingToStart % 360).padStart(3, '0');
+    return detailTable([
+      ['Projected', km(projection.distance)],
+      ['Way back to the start', `${km(projection.distanceToStart)}, ${bearing}°`],
+      ['Lowest finish', m(projection.minFinishAltitude)],
+      ['Altitude now', m(altitude)],
+    ]);
+  }
+  return detailTable([
+    ['Projected', km(projection.distance)],
+    ['Finish on the way home', `at ${m(projection.finish[2])}`],
+    ['Level flight before the glide', km(moment.levelDistance)],
+  ]);
+}
+
+function detailTable(rows) {
+  return `<table>${rows.map(([label, value, valid]) => {
+    const mark = valid == null ? '' : valid ? ' ✓' : ' ✗';
+    return `<tr><td class="muted">${label}</td><td class="${valid === false ? 'bad' : ''}">${value}${mark}</td></tr>`;
+  }).join('')}</table>`;
+}
+
+// Map
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: await mapStyle(),
+  bounds: trackBounds(),
+  fitBoundsOptions: FIT_OPTIONS,
+  dragRotate: false,
+  pitchWithRotate: false,
+});
+let routeMarkers = [];
+const glider = marker('<svg class="glider" width="36" height="36" viewBox="-18 -18 36 36"><path d="M0-11C1-11 1.5-7 1.6-4L15-1.3V.8L1.4.7.8 6 4 7.7V9H-4V7.7L-.8 6-1.4.7-15 .8V-1.3L-1.6-4C-1.5-7-1-11 0-11Z" fill="#191919" stroke="#fff" stroke-width="3" paint-order="stroke"/></svg>');
+
+/** Returns an empty style without an internet connection. */
+async function mapStyle() {
+  try {
+    const response = await fetch('https://tiles.openfreemap.org/styles/positron');
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    console.error('The background map is not available:', error);
+    return { version: 8, sources: {}, layers: [] };
+  }
+}
+
+function lngLat([latitude, longitude]) {
+  return [longitude, latitude];
+}
+
+function trackBounds() {
+  const bounds = new maplibregl.LngLatBounds();
+  for (const fix of fixes) bounds.extend(lngLat(fix));
+  return bounds;
+}
+
+/** Returns points on the great circles between the positions. */
+function greatCircles(positions) {
+  const rad = Math.PI / 180;
+  const vectors = positions.map(([latitude, longitude]) => [
+    Math.cos(latitude * rad) * Math.cos(longitude * rad),
+    Math.cos(latitude * rad) * Math.sin(longitude * rad),
+    Math.sin(latitude * rad),
+  ]);
+  const steps = 32;
+  return vectors.slice(1).flatMap((end, leg) => Array.from({ length: steps + 1 }, (_, i) => {
+    const [x, y, z] = vectors[leg].map((value, axis) => value + (end[axis] - value) * i / steps);
+    return [Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad];
+  }));
+}
+
+/** Returns the circle around a start that contains the finish. */
+function closingCircle([latitude, longitude]) {
+  const degrees = CLOSING_DISTANCE / 111_195;
+  return Array.from({ length: 73 }, (_, i) => {
+    const angle = i * Math.PI / 36;
+    return [
+      longitude + degrees * Math.sin(angle) / Math.cos(latitude * Math.PI / 180),
+      latitude + degrees * Math.cos(angle),
+    ];
+  });
+}
+
+function feature(coordinates, properties = {}) {
+  return { type: 'Feature', properties, geometry: { type: 'LineString', coordinates } };
+}
+
+function setLines(source, features) {
+  map.getSource(source).setData({ type: 'FeatureCollection', features });
+}
+
+function addLayers() {
+  for (const id of ['track', 'flown', 'ways', 'circles', 'routes', 'projections']) {
+    map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  }
+  // Dims the background map, so that the track is easier to see.
+  map.addLayer({ id: 'dim', type: 'background', paint: { 'background-color': '#fff', 'background-opacity': 0.5 } });
+  const line = (id, source, paint) => map.addLayer({
+    id, source, type: 'line', layout: { 'line-join': 'round' }, paint,
+  });
+  line('ways', 'ways', { 'line-color': '#191919', 'line-width': 1.5, 'line-dasharray': [1, 3] });
+  line('circles', 'circles', { 'line-color': ['get', 'color'], 'line-width': 1.5 });
+  line('route-outlines', 'routes', { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.8 });
+  line('routes', 'routes', { 'line-color': ['get', 'color'], 'line-width': 3 });
+  line('projections', 'projections', { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [3, 2] });
+  line('track', 'track', { 'line-color': '#191919', 'line-opacity': 0.25 });
+  line('flown', 'flown', { 'line-color': '#191919', 'line-opacity': 0.75, 'line-width': 1.2 });
+  setLines('track', [feature(fixes.map(lngLat))]);
+}
+
+function marker(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return new maplibregl.Marker({ element: template.content.firstElementChild });
+}
+
+function addMarker(position, label, key, className = '') {
+  const element = `<div class="marker ${className}" style="--color: ${key ? color(key) : ''}">${label}</div>`;
+  routeMarkers.push(marker(element).setLngLat(lngLat(position)).addTo(map));
+}
+
+/** Returns the recorded points of a route with a label for each of them. */
+function labeledPoints(key, { start, points, finish }) {
+  const turnpoints = key === 'triangle' ? points : points.slice(1, -1);
+  return [[start, 'S'], ...turnpoints.map((point, i) => [point, i + 1]), [finish, 'F']];
+}
+
+function updateMap(moment, shown) {
+  const position = fixes[moment.fix];
+  const previous = fixes[Math.max(0, moment.fix - 5)];
+  const east = (position[1] - previous[1]) * Math.cos(position[0] * Math.PI / 180);
+  glider.setLngLat(lngLat(position)).setRotation(Math.atan2(east, position[0] - previous[0]) * 180 / Math.PI);
+  glider.setRotationAlignment('map').addTo(map);
+
+  for (const item of routeMarkers) item.remove();
+  routeMarkers = [];
+  const [routes, projections, ways, circles] = [[], [], [], []];
+  addMarker(fixes[0], 'H', null, 'home');
+
+  for (const key of shown) {
+    const properties = { color: color(key) };
+    const route = moment.routes[key];
+    if (route) {
+      const path = key === 'triangle' ? [...route.points, route.points[0]] : route.points;
+      routes.push(feature(greatCircles(path.map(i => fixes[i])), properties));
+      for (const [point, label] of labeledPoints(key, route)) addMarker(fixes[point], label, key);
+      if (isClosed(key)) circles.push(feature(closingCircle(fixes[route.start]), properties));
+    }
+
+    const projection = moment.projections[key];
+    if (!projection || !$('#projections').checked) continue;
+    const points = projection.points.map(i => fixes[i]);
+    if (isClosed(key)) {
+      const start = fixes[projection.start];
+      points.push(key === 'triangle' ? points[0] : start);
+      if (key === 'outAndReturn') points.unshift(start);
+      circles.push(feature(closingCircle(start), properties));
+      ways.push(feature(greatCircles([position, start])));
+      addMarker(start, 'S', key, 'projected');
+    } else {
+      points.push(projection.finish);
+      ways.push(feature(greatCircles([position, fixes[0]])));
+      addMarker(projection.finish, 'F', key, 'projected');
+    }
+    projections.push(feature(greatCircles(points), properties));
+  }
+
+  setLines('flown', [feature(fixes.slice(0, moment.fix + 1).map(lngLat))]);
+  setLines('ways', ways);
+  setLines('circles', circles);
+  setLines('routes', routes);
+  setLines('projections', projections);
+}
+
+// Chart
+
+const svg = $('#chart svg');
+const margin = { left: 58, right: 16, top: 20, bottom: 20, gap: 22 };
+
+function timeX(time) {
+  const width = svg.clientWidth - margin.left - margin.right;
+  return margin.left + width * (time - firstTime) / Math.max(1, lastTime - firstTime);
+}
+
+/** Returns a round distance between the grid lines. */
+function gridStep(range, count) {
+  const unit = 10 ** Math.floor(Math.log10(range / count));
+  return unit * [1, 2, 5, 10].find(factor => range / (unit * factor) <= count);
+}
+
+/** Returns the grid of a chart, and the function for its vertical positions. */
+function pane(title, values, top, bottom) {
+  const low = values.reduce((a, b) => Math.min(a, b), 0);
+  const high = values.reduce((a, b) => Math.max(a, b), low + 1);
+  const y = value => bottom - (bottom - top) * (value - low) / (high - low);
+  const step = gridStep(high - low, 4);
+  let grid = `<text x="${margin.left}" y="${top - 7}">${title}</text>`;
+  for (let value = Math.ceil(low / step) * step; value <= high; value += step) {
+    grid += `<line x1="${margin.left}" x2="${svg.clientWidth - margin.right}" y1="${y(value)}" y2="${y(value)}" stroke="#e3e3e0"/>`;
+    grid += `<text x="${margin.left - 6}" y="${y(value) + 4}" text-anchor="end">${value.toLocaleString('en')}</text>`;
+  }
+  return { grid, y };
+}
+
+function timeGrid(bottom) {
+  const steps = [300, 900, 1800, 3600, 7200, 14400, 28800, 86400];
+  const step = steps.find(value => timeX(firstTime + value) - margin.left >= 60) ?? steps.at(-1);
+  let grid = '';
+  for (let time = Math.ceil(firstTime / step) * step; time <= lastTime; time += step) {
+    grid += `<line x1="${timeX(time)}" x2="${timeX(time)}" y1="${bottom}" y2="${bottom + 4}" stroke="#999"/>`;
+    grid += `<text x="${timeX(time)}" y="${bottom + 16}" text-anchor="middle">${utc(time).slice(0, 5)}</text>`;
+  }
+  return grid;
+}
+
+/** Returns a line through the points, with a gap at each missing one. */
+function polyline(points, attributes) {
+  let path = '';
+  let isGap = true;
+  for (const point of points) {
+    if (point) path += `${isGap ? 'M' : 'L'}${point[0].toFixed(1)} ${point[1].toFixed(1)}`;
+    isGap = !point;
+  }
+  return `<path d="${path}" fill="none" stroke-linejoin="round" ${attributes}/>`;
+}
+
+function updateChart(moment, shown) {
+  const height = svg.clientHeight;
+  const bottom = height - margin.bottom;
+  const middle = (margin.top + bottom - margin.gap) / 2;
+  const now = times[moment.fix];
+  const projections = $('#projections').checked;
+
+  const altitudes = pane('Altitude in m', fixes.map(fix => fix[2]), margin.top, middle);
+  const stride = Math.ceil(fixes.length / 4000);
+  const profile = fixes.map((fix, i) => [times[i], fix[2]]).filter((_, i) => i % stride === 0);
+  const trace = points => points.map(([time, altitude]) => [timeX(time), altitudes.y(altitude)]);
+
+  const windows = shown.filter(key => isSpeed(key) && moment.routes[key]).map(key => {
+    const start = times[moment.routes[key].start];
+    const end = Math.min(start + SPEED_DURATION, lastTime);
+    return `<rect x="${timeX(start)}" y="${margin.top}" width="${timeX(end) - timeX(start)}" height="${middle - margin.top}" fill="${color(key)}" opacity=".12"/>`;
+  });
+  const points = shown.filter(key => moment.routes[key]).map(key => (
+    routePoints(key, moment.routes[key], altitudes.y, shown.length === 1)
+  ));
+
+  const distances = key => moments.map(({ routes, projections: projected }) => ({
+    flown: routes[key]?.distance,
+    projected: projections ? projected[key]?.distance : undefined,
+  }));
+  const series = shown.map(key => ({ key, values: distances(key) }));
+  const kilometers = series.flatMap(({ values }) => values.flatMap(({ flown, projected }) => [flown ?? 0, projected ?? 0]));
+  const distance = pane('Distance in km', kilometers.map(value => value / 1000), middle + margin.gap, bottom);
+  const line = (values, name, attributes) => polyline(values.map((value, i) => (
+    value[name] == null ? null : [timeX(momentTime(i)), distance.y(value[name] / 1000)]
+  )), attributes);
+
+  svg.innerHTML = altitudes.grid + distance.grid + timeGrid(bottom) + windows.join('')
+    + polyline(trace(profile), 'stroke="#bbb"')
+    + polyline(trace(profile.filter(([time]) => time <= now)), 'stroke="#191919"')
+    + points.join('')
+    + series.map(({ key, values }) => (
+      line(values, 'projected', `stroke="${color(key)}" stroke-width="1.5" stroke-dasharray="5 3"`)
+      + line(values, 'flown', `stroke="${color(key)}" stroke-width="2"`)
+    )).join('')
+    + `<line x1="${timeX(now)}" x2="${timeX(now)}" y1="${margin.top}" y2="${bottom}" stroke="#191919"/>`;
+}
+
+/**
+ * Returns the points of a route, and a line for the lowest valid finish.
+ *
+ * The labels of several routes would overlap, because they often share points.
+ */
+function routePoints(key, route, y, hasLabels) {
+  const stroke = color(key);
+  let result = '';
+  if (key !== 'olcDistance') {
+    const lowest = fixes[route.start][2] - (isSpeed(key) ? 0 : MAX_ALTITUDE_LOSS);
+    // The limit of a low start is below the chart.
+    if (lowest >= 0) {
+      const [x1, x2] = [timeX(times[route.start]), timeX(times[route.finish])];
+      result += `<line x1="${x1}" x2="${x2}" y1="${y(lowest)}" y2="${y(lowest)}" stroke="${stroke}" stroke-dasharray="2 3"/>`;
+    }
+  }
+  for (const [point, label] of labeledPoints(key, route)) {
+    const [x, top] = [timeX(times[point]), y(fixes[point][2])];
+    result += `<circle cx="${x}" cy="${top}" r="4" fill="${stroke}" stroke="#fff" stroke-width="1.5"/>`;
+    if (hasLabels) result += `<text class="label" x="${x}" y="${top - 7}">${label}</text>`;
+  }
+  return result;
+}
+
+function moveTo(index) {
+  current = Math.max(0, Math.min(moments.length - 1, index));
+  update();
+}
+
+function moveToPointer(event) {
+  const share = (event.clientX - svg.getBoundingClientRect().left - margin.left)
+    / (svg.clientWidth - margin.left - margin.right);
+  moveTo(nearestMoment(firstTime + share * (lastTime - firstTime)));
+}
+
+// Page
+
+function update() {
+  const moment = moments[current];
+  const shown = shownRoutes(moment);
+  updatePanel(moment, shown);
+  updateMap(moment, shown);
+  updateChart(moment, shown);
+
+  const chart = $('#chart');
+  chart.setAttribute('aria-valuemax', moments.length - 1);
+  chart.setAttribute('aria-valuenow', current);
+  chart.setAttribute('aria-valuetext', `${utc(momentTime(current))} UTC`);
+}
+
+function updateUrl() {
+  history.replaceState(null, '', `#t=${momentTime(current) - firstTime}&show=${selection}`);
+}
+
+document.title = `${name} · aeroscore`;
+$('#name').textContent = name;
+$('#flight').textContent = `${new Date(firstTime * 1000).toISOString().slice(0, 10)}, ${utc(firstTime)} to ${utc(lastTime)} UTC`;
+$('#assumptions').textContent = `Free routes: the glider flies to the first fix (H) with a glide ratio of ${glideRatio} and arrives at its altitude. Triangle and out-and-return: the glider flies back to the start (S).`;
+fillRows('#contests', CONTESTS, key => `<td><button type="button">${CONTESTS[key]}</button></td><td></td>`);
+fillRows('#routes', ROUTES, key => `<td><span class="swatch" style="--color: ${color(key)}"></span><button type="button">${ROUTES[key].name}</button></td><td></td><td></td>`);
+
+map.touchZoomRotate.disableRotation();
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
+map.addControl(new maplibregl.ScaleControl());
+await map.once('style.load');
+addLayers();
+update();
+
+$('#fit').onclick = () => map.fitBounds(trackBounds(), FIT_OPTIONS);
+$('#projections').onchange = update;
+$('#chart').onpointerdown = moveToPointer;
+$('#chart').onpointermove = moveToPointer;
+$('#chart').onpointerleave = updateUrl;
+$('#chart').onkeydown = event => {
+  const steps = { ArrowLeft: -1, ArrowRight: 1, PageDown: -20, PageUp: 20, Home: -Infinity, End: Infinity };
+  if (!(event.key in steps)) return;
+  event.preventDefault();
+  moveTo(current + steps[event.key]);
+};
+for (const type of ['click', 'pointerup', 'keyup']) addEventListener(type, updateUrl);
+new ResizeObserver(update).observe($('#chart'));
+</script>
+</body>
+</html>
