@@ -493,8 +493,7 @@ impl SpeedRoutes {
     fn start_search(&mut self, end: usize, legs: usize, length: f64, similar: Path) {
         let path = self.with_valid_start(similar, legs, end);
         let first_span = self.spans.len();
-        let spans = Span::cover(end).take_while(|span| span.last() >= self.window.start);
-        self.spans.extend(spans);
+        self.spans.extend(Span::cover_from(self.window.start, end));
         // The search examines the latest span first.
         self.spans[first_span..].reverse();
         self.searches.push(Search {
@@ -576,15 +575,10 @@ impl SpeedRoutes {
 
     /// Decides if a path of the search with the last turnpoint in the span can
     /// be long enough.
+    ///
+    /// The span has no fix before the first valid start of the window.
     fn examine(&self, span: Span, search: &mut Search) -> Result<Verdict, MissingPrefix> {
         let start = self.window.start;
-        if span.last() < start {
-            return Ok(Verdict::Excluded);
-        }
-        if span.start < start {
-            return Ok(Verdict::Split);
-        }
-
         // The prefix and a detour along the track to the last fix of the span
         // are not longer than the track to this fix.
         let from_last = self.trace.max_distance(span.last(), search.end);

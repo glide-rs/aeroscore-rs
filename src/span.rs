@@ -15,10 +15,20 @@ impl Span {
     /// Returns the longest spans that together cover all indices below `end`.
     ///
     /// The spans with the highest indices come first.
-    pub fn cover(mut end: usize) -> impl Iterator<Item = Self> {
+    pub fn cover(end: usize) -> impl Iterator<Item = Self> {
+        Self::cover_from(0, end)
+    }
+
+    /// Returns the longest spans that together cover the indices from `start`
+    /// up to but not including `end`.
+    ///
+    /// The spans with the highest indices come first.
+    pub fn cover_from(start: usize, mut end: usize) -> impl Iterator<Item = Self> {
         std::iter::from_fn(move || {
-            (end > 0).then(|| {
-                let len = 1 << end.trailing_zeros();
+            (end > start).then(|| {
+                // The length divides `end` for alignment, and the span starts
+                // at or after `start`.
+                let len = 1 << end.trailing_zeros().min((end - start).ilog2());
                 end -= len;
                 Self { start: end, len }
             })
@@ -132,6 +142,11 @@ mod tests {
     fn spans() {
         assert_eq!(ranges(Span::cover(0)), []);
         assert_eq!(ranges(Span::cover(13)), [(12, 12), (8, 11), (0, 7)]);
+        assert_eq!(
+            ranges(Span::cover_from(5, 13)),
+            [(12, 12), (8, 11), (6, 7), (5, 5)]
+        );
+        assert_eq!(ranges(Span::cover_from(8, 8)), []);
         assert_eq!(ranges(Span::containing(5, 13)), [(4, 5), (4, 7), (0, 7)]);
         assert_eq!(ranges(Span::containing(12, 13)), []);
     }
