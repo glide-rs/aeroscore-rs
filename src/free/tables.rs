@@ -21,11 +21,10 @@
 //!
 //! [distance bound]: crate::geodesic::max_distance()
 
-use super::{BOUND_PADDING, FreeDistance, PREFIX_LEGS, TRACK_PADDING, Trace, Turnpoints};
+use super::{BOUND_PADDING, FreeDistance, PREFIX_LEGS, TRACK_PADDING, Trace};
 use crate::RouteSet;
 use crate::path::{MAX_LEGS, Path};
 use crate::span::Span;
-use std::ops::Range;
 
 /// The number of stored tables.
 ///
@@ -199,14 +198,13 @@ impl Table {
     /// The fix must have complete prefixes in `free`. `slope` must be a limit
     /// for the slope of the distance bound, and it must be the same for all
     /// entries.
-    pub fn push(&mut self, free: &FreeDistance, slope: f64) {
+    pub fn push(&mut self, free: &mut FreeDistance, slope: f64) {
         let entry = self.len;
-        let legs = if free.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
-            0..Turnpoints::Five.legs() - 1
+        let lengths = if free.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
+            self.longest_lengths(free, entry, [0, 1, 2, 3, 4])
         } else {
-            0..Turnpoints::Three.legs() - 1
+            self.longest_lengths(free, entry, [0, 1, 2])
         };
-        let lengths = self.longest_lengths(free, entry, legs);
 
         if entry.is_multiple_of(BLOCK_LEN) {
             self.blocks.push(Box::new(Block {
@@ -226,16 +224,16 @@ impl Table {
     }
 
     /// Returns the lengths in meters for a new entry.
-    fn longest_lengths(
+    fn longest_lengths<const N: usize>(
         &mut self,
-        free: &FreeDistance,
+        free: &mut FreeDistance,
         entry: usize,
-        legs: Range<usize>,
+        legs: [usize; N],
     ) -> [f64; PREFIX_LEGS] {
         let end = self.fix(entry);
         // If the longest paths without a ceiling are valid, no other valid path
         // is longer.
-        let mut paths = legs.clone().map(|k| free.path(end, k + 1));
+        let mut paths = legs.into_iter().map(|k| free.path(end, k + 1));
         if paths.all(|path| free.is_valid(&path, self.ceiling)) {
             let mut lengths = [0.; PREFIX_LEGS];
             for k in legs {
@@ -244,7 +242,7 @@ impl Table {
             return lengths;
         }
 
-        let direct = self.leg(&free.trace, 0, end);
+        let direct = self.leg(&mut free.trace, 0, end);
         let mut best = LastLegs {
             lengths: [direct; PREFIX_LEGS],
             ..LastLegs::default()
@@ -255,20 +253,13 @@ impl Table {
             return best.lengths;
         }
         // The predecessors of the previous entry are often good ones.
-        for k in legs.clone() {
+        for k in legs {
             let predecessor = self.predecessors[k];
-            let length = self.length(predecessor, k) + self.leg(&free.trace, predecessor, end);
+            let length = self.length(predecessor, k) + self.leg(&mut free.trace, predecessor, end);
             best.offer(k, predecessor, length);
         }
         for span in Span::cover(entry) {
-            self.improve(
-                &free.trace,
-                span,
-                end,
-                legs.clone(),
-                TABLE_TOLERANCE,
-                &mut best,
-            );
+            self.improve(&mut free.trace, span, end, legs, TABLE_TOLERANCE, &mut best);
         }
         self.predecessors = best.predecessors;
         best.lengths
@@ -276,13 +267,16 @@ impl Table {
 
     /// Looks for better last turnpoints in a span of entries.
     ///
+    /// A fixed number of prefix lengths lets the compiler unroll the inner
+    /// loops for both table construction and path reconstruction.
+    ///
     /// Ignores gains of at most `tolerance` meters.
-    fn improve(
+    fn improve<const N: usize>(
         &self,
-        trace: &Trace,
+        trace: &mut Trace,
         span: Span,
         end: usize,
-        legs: Range<usize>,
+        legs: [usize; N],
         tolerance: f64,
         best: &mut LastLegs,
     ) {
@@ -291,14 +285,14 @@ impl Table {
             let can_start = summary.lowest <= self.ceiling;
             let can_improve = span.ends().into_iter().any(|i| {
                 let distance = trace.max_distance(self.fix(i), end) + BOUND_PADDING;
-                legs.clone().any(|k| {
+                legs.into_iter().any(|k| {
                     let bound = self.length(i, k) + distance + f64::from(summary.error[k]);
                     (k > 0 || can_start) && bound > best.lengths[k] + tolerance
                 })
             });
             if can_improve {
                 for half in span.halves() {
-                    self.improve(trace, half, end, legs.clone(), tolerance, best);
+                    self.improve(trace, half, end, legs, tolerance, best);
                 }
             }
             return;
@@ -307,7 +301,7 @@ impl Table {
             let bound = trace.max_distance(self.fix(i), end);
             let can_start = trace.altitude(self.fix(i)) <= self.ceiling;
             let mut leg = None;
-            for k in legs.clone() {
+            for k in legs {
                 let length = self.length(i, k);
                 if (k > 0 || can_start) && length + bound > best.lengths[k] + tolerance {
                     let leg = *leg.get_or_insert_with(|| self.leg(trace, i, end));
@@ -318,12 +312,12 @@ impl Table {
     }
 
     /// Returns the length in meters of a leg from an entry to a fix.
-    fn leg(&self, trace: &Trace, entry: usize, end: usize) -> f64 {
+    fn leg(&self, trace: &mut Trace, entry: usize, end: usize) -> f64 {
         let bound = trace.max_distance(self.fix(entry), end);
         if bound < SHORT_LEG {
             bound
         } else {
-            trace.distance(self.fix(entry), end)
+            trace.cached_distance(self.fix(entry), end)
         }
     }
 
@@ -351,7 +345,7 @@ impl Table {
     ///
     /// The table does not store the turnpoints, because only few paths become a
     /// part of a route. This function searches for them again.
-    pub fn path(&self, free: &FreeDistance, entry: usize, legs: usize) -> Path {
+    pub fn path(&self, free: &mut FreeDistance, entry: usize, legs: usize) -> Path {
         let end = self.fix(entry);
         if legs == 0 {
             return Path::at(end);
@@ -364,17 +358,17 @@ impl Table {
 
         let k = legs - 1;
         let mut best = LastLegs::default();
-        best.lengths[k] = self.leg(&free.trace, 0, end);
+        best.lengths[k] = self.leg(&mut free.trace, 0, end);
         if best.lengths[k] < stored {
             // The stored length is rounded down, so only its path and longer
             // ones can exceed this value.
             best.lengths[k] = stored - LENGTH_UNIT;
             for span in Span::cover(entry) {
-                self.improve(&free.trace, span, end, k..legs, 0., &mut best);
+                self.improve(&mut free.trace, span, end, [k], 0., &mut best);
             }
         }
         let predecessor = best.predecessors[k];
-        let distance = free.trace.distance(self.fix(predecessor), end);
+        let distance = free.trace.cached_distance(self.fix(predecessor), end);
         self.path(free, predecessor, k).extend(k, end, distance)
     }
 }
@@ -382,6 +376,7 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::free::Turnpoints;
     use crate::testing::{Rng, traces};
     use crate::{Fix, rules};
     use claims::{assert_ge, assert_le};
@@ -404,7 +399,7 @@ mod tests {
     /// The finish is at the place of the last fix of a part of the flight, so
     /// the real search gives the longest valid path to this fix.
     fn check(name: &str, fixes: &[Fix], ceiling: i32) {
-        let free = solve(fixes);
+        let mut free = solve(fixes);
         let first = free.trace.first_valid_start(ceiling);
         if first == fixes.len() {
             return;
@@ -412,9 +407,10 @@ mod tests {
         let mut tables = Tables::default();
         let table = tables.prepare(ceiling, first);
         for end in first..fixes.len() {
-            table.push(&free, free.trace.slope());
+            let slope = free.trace.slope();
+            table.push(&mut free, slope);
             for legs in 1..=PREFIX_LEGS {
-                let path = table.path(&free, end - first, legs);
+                let path = table.path(&mut free, end - first, legs);
                 assert_le!(free.trace.altitude(path.start()), ceiling, "{name}");
                 assert!(path.fixes(legs).is_sorted(), "{name}");
                 assert_eq!(path.fixes(legs).last(), Some(end), "{name}");

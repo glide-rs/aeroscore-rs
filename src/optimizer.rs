@@ -391,7 +391,7 @@ impl ContestOptimizer {
             }
             if !is_final {
                 self.step();
-            } else if let (Some(free), Some(projection)) = (&self.free, &mut self.projection) {
+            } else if let (Some(free), Some(projection)) = (&mut self.free, &mut self.projection) {
                 projection.step(free);
             }
         }
