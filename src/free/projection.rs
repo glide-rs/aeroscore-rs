@@ -185,6 +185,13 @@ impl Projection {
         self.search = Some(search);
     }
 
+    /// The distance before the descent on the latest plan.
+    pub fn level_distance(&self) -> Option<f64> {
+        self.search
+            .as_ref()
+            .map(|search| search.path.level_distance())
+    }
+
     /// Returns `true` if the search for the latest plan is complete.
     pub fn is_final(&self) -> bool {
         let is_done = |search: &Search| matches!(search.task, Task::Done);
@@ -414,23 +421,26 @@ impl Search {
         // finish.
         let last = span.last();
         let track = trace.track(first, last) + TRACK_PADDING;
-        let track_bound = track + trace.position(last).max_distance(level.goal);
+        let from_last = trace.position(last).max_distance(level.goal);
+        let track_bound = track + from_last;
         let limit = self.known_length(free, turnpoints) + SCREEN_TOLERANCE;
         if track_bound <= limit {
             return false;
         }
 
         let legs = turnpoints.legs() - 1;
-        let via = |i| free.path_length(i, legs) + trace.position(i).max_distance(level.goal);
+        let via_last = free.path_length(last, legs) + from_last;
         if span.len > 1 {
-            let longest = span.ends().into_iter().map(via).fold(0., f64::max);
+            let [a, b, c, _] = span.ends();
+            let via = |i| free.path_length(i, legs) + trace.position(i).max_distance(level.goal);
+            let longest = [a, b, c].into_iter().map(via).fold(via_last, f64::max);
             let error = free.summaries[span.middle()].error[legs];
             let [left, right] = span.halves();
             return longest + error + BOUND_PADDING > limit
                 && (self.screen(free, turnpoints, level, right)
                     || self.screen(free, turnpoints, level, left));
         }
-        if via(span.start) <= limit {
+        if via_last <= limit {
             return false;
         }
 
@@ -512,7 +522,11 @@ impl Search {
         let distance = |fix| trace.ellipsoid().distance(&last, fix);
         let to_current = distance(&trace.fixes()[self.fixes - 1]);
         let to_finish = distance(&route.finish.fix);
-        let to_home = distance(&self.glide.home());
+        let to_home = if bend == way.length() {
+            to_finish
+        } else {
+            distance(&self.glide.home())
+        };
         // Returns an upper bound for the last leg to all finishes that the
         // altitude of a start permits, or `None` if it permits none. A convex
         // function is not above the line between two of its points.

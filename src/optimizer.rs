@@ -543,9 +543,16 @@ impl ContestOptimizer {
     }
 
     fn projected_routes(&self, glide: FinalGlide) -> ProjectedRoutes {
-        let level_distance = self.fixes.last().map_or(0., |&last| {
-            GlidePath::new(&Ellipsoid::wgs84(), last, glide).level_distance()
-        });
+        let level_distance = match self
+            .projection
+            .as_ref()
+            .and_then(Projection::level_distance)
+        {
+            Some(distance) => distance,
+            None => self.fixes.last().map_or(0., |&last| {
+                GlidePath::new(&Ellipsoid::wgs84(), last, glide).level_distance()
+            }),
+        };
         ProjectedRoutes {
             glide,
             level_distance,
@@ -555,11 +562,13 @@ impl ContestOptimizer {
     }
 
     fn projected_free_distance(&self, turnpoints: Turnpoints) -> Option<ProjectedRoute> {
-        let real = self.free_distance(turnpoints)?;
-        let projection = self.projection.as_ref();
-        let projected = projection.zip(self.free.as_ref());
-        let longest = projected.and_then(|(projection, free)| projection.longest(free, turnpoints));
+        let free = self.search(&self.free, turnpoints.route())?;
+        let longest = self
+            .projection
+            .as_ref()
+            .and_then(|projection| projection.longest(free, turnpoints));
         let Some((distance, indices, finish)) = longest else {
+            let real = self.route(free.longest(turnpoints));
             let points = real.points.into_iter().map(ProjectedPoint::Recorded);
             return Some(ProjectedRoute {
                 distance: real.distance,
