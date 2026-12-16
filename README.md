@@ -185,17 +185,17 @@ selected. For each calculation, we used the median time of five runs.
 
 | Calculation | | Apple M2 Pro | Galaxy S23 |
 | --- | --- | --: | --: |
-| Complete flight | median | 0.36 s | 0.49 s |
-| | slowest | 2.00 s | 2.54 s |
-| New fix | median | 0.022 ms | 0.027 ms |
-| | p99 | 0.70 ms | 0.81 ms |
+| Complete flight | median | 0.35 s | 0.47 s |
+| | slowest | 1.99 s | 2.53 s |
+| New fix | median | 0.021 ms | 0.026 ms |
+| | p99 | 0.63 ms | 0.70 ms |
 | | slowest | 22 ms | 37 ms |
-| `project()` | median | 0.022 ms | 0.029 ms |
-| | p99 | 0.095 ms | 0.123 ms |
-| | slowest | 377 ms | 473 ms |
+| `project()` | median | 0.016 ms | 0.020 ms |
+| | p99 | 0.071 ms | 0.101 ms |
+| | slowest | 312 ms | 458 ms |
 | `project_closing()` | median | 0.014 ms | 0.018 ms |
 | | p99 | 0.054 ms | 0.070 ms |
-| | slowest | 2.2 ms | 3.2 ms |
+| | slowest | 2.8 ms | 3.2 ms |
 | Peak heap usage | median | 29.6 MB | 29.6 MB |
 | | largest | 85.5 MB | 85.5 MB |
 
