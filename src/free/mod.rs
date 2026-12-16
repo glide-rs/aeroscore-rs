@@ -864,6 +864,9 @@ impl FreeDistance {
         };
         if ceiling != NO_CEILING && legs > 0 {
             bound -= self.reduction(span, legs).loss(ceiling);
+            if bound <= search.length {
+                return bound;
+            }
             let start = self.earliest_start;
             let row_bound = self.rows.upper_bound(&self.trace, span, legs, end, start);
             bound = bound.min(row_bound);
