@@ -379,6 +379,28 @@ fn length_with_farthest_fixes(trace: &Trace, start: usize, end: usize, legs: usi
 }
 
 #[test]
+fn sample_bounds_after_moving_the_window() {
+    let mut trace = Trace::new();
+    for i in 0..400 {
+        trace.push(equator(i, f64::from(i) / 100., 500));
+    }
+    let mut samples = Samples::default();
+    for (start, finish) in [(0, 100), (1, 200), (24, 200), (24, 300), (140, 399)] {
+        let mut fresh = Samples::default();
+        while !fresh.prepare(&trace, start, finish) {}
+        while !samples.prepare(&trace, start, finish) {}
+        for end in start..finish {
+            for legs in 1..=PREFIX_LEGS {
+                assert_eq!(
+                    samples.upper_bound(&trace, end, legs),
+                    fresh.upper_bound(&trace, end, legs)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn samples_bound_the_prefixes() {
     for seed in 0..10 {
         let mut rng = Rng::new(seed);
@@ -395,7 +417,7 @@ fn samples_bound_the_prefixes() {
                 for end in start..finish {
                     for legs in 1..=PREFIX_LEGS {
                         let length = length_with_farthest_fixes(&trace, start, end, legs);
-                        let bound = samples.upper_bound(&trace, start, end, legs);
+                        let bound = samples.upper_bound(&trace, end, legs);
                         assert_le!(length, bound, "{name}: {start} {end} {legs}");
                     }
                 }
@@ -434,7 +456,7 @@ fn summaries_of_spans() {
 #[test]
 fn samples_after_a_jump_over_the_whole_globe() {
     let mut routes = one_fix_at_a_time(&noisy_glide(0, 500));
-    let bound = |routes: &SpeedRoutes| routes.samples.upper_bound(&routes.trace, 0, 400, 1);
+    let bound = |routes: &SpeedRoutes| routes.samples.upper_bound(&routes.trace, 400, 1);
     assert_lt!(bound(&routes), f64::INFINITY);
     routes.push(equator(500, 100., 500));
     assert_eq!(bound(&routes), f64::INFINITY);
