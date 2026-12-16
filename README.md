@@ -181,27 +181,28 @@ Performance
 
 We measured the 15 recorded flights in this repository. Most of them have one
 fix for each second, and the longest one has 53,382 fixes. All route types were
-selected.
+selected. For each calculation, we used the median time of five runs.
 
 | Calculation | | Apple M2 Pro | Galaxy S23 |
 | --- | --- | --: | --: |
-| Complete flight | median | 0.40 s | 0.54 s |
-| | slowest | 2.95 s | 4.00 s |
-| New fix | median | 0.02 ms | 0.03 ms |
-| | p99 | 0.9 ms | 1.1 ms |
-| | slowest | 24 ms | 37 ms |
-| `project()` | median | 0.03 ms | 0.04 ms |
-| | p99 | 0.1 ms | 0.2 ms |
-| | slowest | 490 ms | 560 ms |
-| `project_closing()` | median | 0.01 ms | 0.02 ms |
-| | p99 | 0.05 ms | 0.07 ms |
-| | slowest | 2 ms | 3 ms |
-| Memory incl. projections | median | 43 MB | 43 MB |
-| | largest | 103 MB | 103 MB |
+| Complete flight | median | 0.36 s | 0.49 s |
+| | slowest | 2.00 s | 2.54 s |
+| New fix | median | 0.022 ms | 0.027 ms |
+| | p99 | 0.70 ms | 0.81 ms |
+| | slowest | 22 ms | 37 ms |
+| `project()` | median | 0.022 ms | 0.029 ms |
+| | p99 | 0.095 ms | 0.123 ms |
+| | slowest | 377 ms | 473 ms |
+| `project_closing()` | median | 0.014 ms | 0.018 ms |
+| | p99 | 0.054 ms | 0.070 ms |
+| | slowest | 2.2 ms | 3.2 ms |
+| Peak heap usage | median | 29.6 MB | 29.6 MB |
+| | largest | 85.5 MB | 85.5 MB |
 
 For a complete flight, there is one calculation after the last fix. The other
 three calculations ran after each of the 300,015 fixes. The p99 value means that
-99 % of them were at least as fast. You can repeat the measurement with
+99 % of them were at least as fast. For each flight, we measured the optimizer's
+peak heap usage with both projections. You can repeat the measurement with
 `cargo bench --bench flight_statistics`.
 
 If you only need some of the routes, select them with a `RouteSet`. The WeGlide
