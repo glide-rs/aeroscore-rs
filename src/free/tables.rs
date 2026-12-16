@@ -280,35 +280,32 @@ impl Table {
         tolerance: f64,
         best: &mut LastLegs,
     ) {
-        if span.len > 4 {
-            let summary = self.summary(span);
-            let can_start = summary.lowest <= self.ceiling;
-            let can_improve = span.ends().into_iter().any(|i| {
-                let distance = trace.max_distance(self.fix(i), end) + BOUND_PADDING;
-                legs.into_iter().any(|k| {
-                    let bound = self.length(i, k) + distance + f64::from(summary.error[k]);
-                    (k > 0 || can_start) && bound > best.lengths[k] + tolerance
-                })
-            });
-            if can_improve {
-                for half in span.halves() {
-                    self.improve(trace, half, end, legs, tolerance, best);
+        span.visit(|span| {
+            if span.len > 4 {
+                let summary = self.summary(span);
+                let can_start = summary.lowest <= self.ceiling;
+                return span.ends().into_iter().any(|i| {
+                    let distance = trace.max_distance(self.fix(i), end) + BOUND_PADDING;
+                    legs.into_iter().any(|k| {
+                        let bound = self.length(i, k) + distance + f64::from(summary.error[k]);
+                        (k > 0 || can_start) && bound > best.lengths[k] + tolerance
+                    })
+                });
+            }
+            for i in span.start..=span.last() {
+                let bound = trace.max_distance(self.fix(i), end);
+                let can_start = trace.altitude(self.fix(i)) <= self.ceiling;
+                let mut leg = None;
+                for k in legs {
+                    let length = self.length(i, k);
+                    if (k > 0 || can_start) && length + bound > best.lengths[k] + tolerance {
+                        let leg = *leg.get_or_insert_with(|| self.leg(trace, i, end));
+                        best.offer(k, i, length + leg);
+                    }
                 }
             }
-            return;
-        }
-        for i in span.start..=span.last() {
-            let bound = trace.max_distance(self.fix(i), end);
-            let can_start = trace.altitude(self.fix(i)) <= self.ceiling;
-            let mut leg = None;
-            for k in legs {
-                let length = self.length(i, k);
-                if (k > 0 || can_start) && length + bound > best.lengths[k] + tolerance {
-                    let leg = *leg.get_or_insert_with(|| self.leg(trace, i, end));
-                    best.offer(k, i, length + leg);
-                }
-            }
-        }
+            false
+        });
     }
 
     /// Returns the length in meters of a leg from an entry to a fix.

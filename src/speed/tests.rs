@@ -20,6 +20,24 @@ fn degrees(degrees: f64) -> f64 {
 }
 
 #[test]
+fn endpoint_bounds_after_splitting() {
+    let mut trace = Trace::new();
+    for i in 0..17 {
+        trace.push(equator(i, f64::from(i * i) / 100., 500));
+    }
+    let end = 16;
+    let mut spans = vec![Candidate::new(&trace, Span { start: 0, len: end }, end)];
+    while let Some(candidate) = spans.pop() {
+        let span = candidate.span;
+        assert_eq!(candidate.from_first, trace.max_distance(span.start, end));
+        assert_eq!(candidate.from_last, trace.max_distance(span.last(), end));
+        if span.len > 1 {
+            spans.extend(candidate.halves(&trace, end));
+        }
+    }
+}
+
+#[test]
 fn cached_legs_survive_collisions() {
     let mut trace = Trace::new();
     for i in 0..150 {

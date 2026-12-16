@@ -62,6 +62,30 @@ impl Span {
         [self.start, self.middle()].map(|start| Self { start, len })
     }
 
+    /// Visits the span and, if `split` returns true, its halves from left to
+    /// right. The iterative walk lets the compiler inline the whole search.
+    #[inline(always)]
+    pub fn visit(self, mut split: impl FnMut(Self) -> bool) {
+        let mut span = self;
+        loop {
+            if split(span) {
+                debug_assert!(span.len > 1);
+                span.len /= 2;
+                continue;
+            }
+            let start = span.start + span.len;
+            if start == self.start + self.len {
+                break;
+            }
+            // The next right half can be several levels up. Its start is a
+            // multiple of its length, but not of twice its length.
+            span = Self {
+                start,
+                len: 1 << start.trailing_zeros(),
+            };
+        }
+    }
+
     /// Returns the first even, first odd, last even, and last odd index of a
     /// span with at least two indices.
     ///
@@ -149,5 +173,18 @@ mod tests {
         assert_eq!(ranges(Span::cover_from(8, 8)), []);
         assert_eq!(ranges(Span::containing(5, 13)), [(4, 5), (4, 7), (0, 7)]);
         assert_eq!(ranges(Span::containing(12, 13)), []);
+    }
+
+    #[test]
+    fn visit_skips_pruned_halves_in_depth_first_order() {
+        let mut visited = Vec::new();
+        Span { start: 8, len: 8 }.visit(|span| {
+            visited.push((span.start, span.len));
+            span.len > 1 && span.start < 10
+        });
+        assert_eq!(
+            visited,
+            [(8, 8), (8, 4), (8, 2), (8, 1), (9, 1), (10, 2), (12, 4)]
+        );
     }
 }

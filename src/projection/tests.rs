@@ -76,7 +76,7 @@ fn finishes(path: &GlidePath, last: Fix, glide: FinalGlide) -> Vec<Fix> {
     altitudes
         .into_iter()
         .map(|altitude| {
-            let point = path.last_point_above(&Ellipsoid::wgs84(), altitude);
+            let point = path.last_point_above(altitude);
             let place = point.unwrap().fix;
             Fix::new(last.time(), place.latitude(), place.longitude(), altitude).unwrap()
         })

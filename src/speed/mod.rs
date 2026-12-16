@@ -180,7 +180,7 @@ pub struct SpeedRoutes {
     searches: Vec<Search>,
     /// The spans that the searches have to examine, with the next one at the
     /// end of the list.
-    spans: Vec<Span>,
+    spans: Vec<Candidate>,
 
     /// The longest known route for each variant of [`Turnpoints`].
     longest: [Path; 2],
@@ -256,6 +256,49 @@ impl Search {
     /// Limits the ceiling for which the result of the search is correct.
     fn limit_ceiling(&mut self, ceiling: i32) {
         self.ceiling = self.ceiling.min(ceiling);
+    }
+}
+
+/// A span and the distance bounds from its endpoints to the end of the search.
+#[derive(Clone, Copy)]
+struct Candidate {
+    span: Span,
+    from_first: f64,
+    from_last: f64,
+}
+
+impl Candidate {
+    #[inline(always)]
+    fn new(trace: &Trace, span: Span, end: usize) -> Self {
+        Self {
+            span,
+            from_first: trace.max_distance(span.start, end),
+            from_last: trace.max_distance(span.last(), end),
+        }
+    }
+
+    /// Only the two inner endpoints need new bounds.
+    #[inline(always)]
+    fn halves(self, trace: &Trace, end: usize) -> [Self; 2] {
+        let [left, right] = self.span.halves();
+        [
+            Self {
+                span: left,
+                from_last: trace.max_distance(left.last(), end),
+                ..self
+            },
+            Self {
+                span: right,
+                from_first: trace.max_distance(right.start, end),
+                ..self
+            },
+        ]
+    }
+
+    /// The distance bound is convex, so its maximum over a straight line is
+    /// at one of the ends.
+    fn max_distance(self, trace: &Trace) -> f64 {
+        self.from_first.max(self.from_last) + trace.slope() * trace.deviation(self.span)
     }
 }
 
@@ -376,14 +419,15 @@ impl SpeedRoutes {
         let mut longest = self.trace.max_distance(self.farthest, finish);
 
         // No search is active, so the list of spans is empty.
-        self.spans.extend(Span::cover(finish));
-        while let Some(span) = self.spans.pop() {
+        self.spans
+            .extend(Span::cover(finish).map(|span| Candidate::new(&self.trace, span, finish)));
+        while let Some(candidate) = self.spans.pop() {
+            let span = candidate.span;
             if span.last() < first {
                 continue;
             }
             if span.start >= first {
-                let from_last = self.trace.max_distance(span.last(), finish);
-                let bound = self.max_distance_from_span(span, from_last, finish);
+                let bound = candidate.max_distance(&self.trace);
                 if bound <= longest + LEG_TOLERANCE {
                     continue;
                 }
@@ -393,7 +437,7 @@ impl SpeedRoutes {
                     continue;
                 }
             }
-            self.spans.extend(span.halves());
+            self.spans.extend(candidate.halves(&self.trace, finish));
         }
 
         let legs = &mut self.longest_legs;
@@ -493,7 +537,10 @@ impl SpeedRoutes {
     fn start_search(&mut self, end: usize, legs: usize, length: f64, similar: Path) {
         let path = self.with_valid_start(similar, legs, end);
         let first_span = self.spans.len();
-        self.spans.extend(Span::cover_from(self.window.start, end));
+        self.spans.extend(
+            Span::cover_from(self.window.start, end)
+                .map(|span| Candidate::new(&self.trace, span, end)),
+        );
         // The search examines the latest span first.
         self.spans[first_span..].reverse();
         self.searches.push(Search {
@@ -532,17 +579,17 @@ impl SpeedRoutes {
     fn continue_search(&mut self, mut search: Search) {
         for _ in 0..SPANS_PER_STEP {
             let has_span = self.spans.len() > search.first_span;
-            let Some(span) = self.spans.pop_if(|_| has_span) else {
+            let Some(candidate) = self.spans.pop_if(|_| has_span) else {
                 self.finish_search(&search);
                 return;
             };
-            match self.examine(span, &mut search) {
+            match self.examine(candidate, &mut search) {
                 Ok(Verdict::Excluded) => {}
-                Ok(Verdict::Split) => self.spans.extend(span.halves()),
+                Ok(Verdict::Split) => self.spans.extend(candidate.halves(&self.trace, search.end)),
                 Err(MissingPrefix { end, length }) => {
                     // The search examines the span again when it has the prefix.
                     let legs = search.legs - 1;
-                    self.spans.push(span);
+                    self.spans.push(candidate);
                     self.searches.push(search);
                     self.start_search(end, legs, length, self.prefix(end, legs).path);
                     return;
@@ -579,27 +626,28 @@ impl SpeedRoutes {
     /// be long enough.
     ///
     /// The span has no fix before the first valid start of the window.
-    fn examine(&mut self, span: Span, search: &mut Search) -> Result<Verdict, MissingPrefix> {
+    fn examine(
+        &mut self,
+        candidate: Candidate,
+        search: &mut Search,
+    ) -> Result<Verdict, MissingPrefix> {
         let start = self.window.start;
         // The prefix and a detour along the track to the last fix of the span
         // are not longer than the track to this fix.
-        let from_last = self.trace.max_distance(span.last(), search.end);
-        let track = self.trace.track(start, span.last());
-        if track + from_last <= search.length + SEARCH_TOLERANCE[search.legs] {
+        let track = self.trace.track(start, candidate.span.last());
+        if track + candidate.from_last <= search.length + SEARCH_TOLERANCE[search.legs] {
             return Ok(Verdict::Excluded);
         }
         if search.legs == 1 {
-            return Ok(self.examine_starts(span, from_last, search));
+            return Ok(self.examine_starts(candidate, search));
         }
-        self.examine_turnpoints(span, from_last, search)
+        self.examine_turnpoints(candidate, search)
     }
 
     /// Examines a span of starts for a search with one leg.
-    ///
-    /// `from_last` is the distance bound from the last fix of the span to the
-    /// end of the search in meters.
-    fn examine_starts(&mut self, span: Span, from_last: f64, search: &mut Search) -> Verdict {
-        let bound = self.max_distance_from_span(span, from_last, search.end);
+    fn examine_starts(&mut self, candidate: Candidate, search: &mut Search) -> Verdict {
+        let span = candidate.span;
+        let bound = candidate.max_distance(&self.trace);
         if bound <= search.length + SEARCH_TOLERANCE[1] {
             return Verdict::Excluded;
         }
@@ -611,20 +659,11 @@ impl SpeedRoutes {
         if span.len > 1 {
             return Verdict::Split;
         }
-        let distance = self.trace.estimate(span.start, search.end, from_last);
+        let distance = self
+            .trace
+            .estimate(span.start, search.end, candidate.from_last);
         search.offer(Path::at(span.start).extend(0, search.end, distance));
         Verdict::Excluded
-    }
-
-    /// Returns an upper bound in meters for the distances from all fixes of a
-    /// span to another fix.
-    ///
-    /// `from_last` is the distance bound from the last fix of the span. This
-    /// bound is convex, so it has its maximum over a straight line at one of the
-    /// ends.
-    fn max_distance_from_span(&self, span: Span, from_last: f64, end: usize) -> f64 {
-        let from_first = self.trace.max_distance(span.start, end);
-        from_first.max(from_last) + self.trace.slope() * self.trace.deviation(span)
     }
 
     /// Examines a span of turnpoints for a search with two or more legs.
@@ -681,10 +720,14 @@ impl SpeedRoutes {
     ///   `d(b, q)`. The span must also contain a valid start.
     fn examine_turnpoints(
         &mut self,
-        span: Span,
-        from_b: f64,
+        candidate: Candidate,
         search: &mut Search,
     ) -> Result<Verdict, MissingPrefix> {
+        let Candidate {
+            span,
+            from_first: from_a,
+            from_last: from_b,
+        } = candidate;
         let (trace, legs) = (&self.trace, search.legs - 1);
         let [a, b] = [span.start, span.last()];
         if span.len == 1 {
@@ -692,7 +735,6 @@ impl SpeedRoutes {
             return Ok(Verdict::Excluded);
         }
 
-        let from_a = trace.max_distance(a, search.end);
         let tolerance = SEARCH_TOLERANCE[search.legs];
         let width = trace.track(a, b);
         for (fix, distance) in [(a, from_b), (b, from_a)] {
