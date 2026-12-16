@@ -791,8 +791,7 @@ impl SpeedRoutes {
     ) -> Result<f64, MissingPrefix> {
         let legs = search.legs - 1;
         let length = search.length - margin;
-        let start = self.window.start;
-        let limit = self.samples.upper_bound(&self.trace, start, fix, legs);
+        let limit = self.samples.upper_bound(&self.trace, fix, legs);
         if span.len >= LONG_SPAN || limit <= length {
             return Ok(limit);
         }

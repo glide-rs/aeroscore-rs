@@ -185,19 +185,19 @@ selected. For each calculation, we used the median time of five runs.
 
 | Calculation | | Apple M2 Pro | Galaxy S23 |
 | --- | --- | --: | --: |
-| Complete flight | median | 0.35 s | 0.47 s |
-| | slowest | 1.99 s | 2.53 s |
+| Complete flight | median | 0.34 s | 0.47 s |
+| | slowest | 1.83 s | 2.38 s |
 | New fix | median | 0.021 ms | 0.026 ms |
-| | p99 | 0.63 ms | 0.70 ms |
-| | slowest | 22 ms | 37 ms |
-| `project()` | median | 0.016 ms | 0.020 ms |
-| | p99 | 0.071 ms | 0.101 ms |
-| | slowest | 312 ms | 458 ms |
-| `project_closing()` | median | 0.014 ms | 0.018 ms |
+| | p99 | 0.53 ms | 0.65 ms |
+| | slowest | 21 ms | 37 ms |
+| `project()` | median | 0.014 ms | 0.017 ms |
+| | p99 | 0.055 ms | 0.080 ms |
+| | slowest | 309 ms | 459 ms |
+| `project_closing()` | median | 0.013 ms | 0.018 ms |
 | | p99 | 0.054 ms | 0.070 ms |
-| | slowest | 2.8 ms | 3.2 ms |
-| Peak heap usage | median | 29.6 MB | 29.6 MB |
-| | largest | 85.5 MB | 85.5 MB |
+| | slowest | 2.1 ms | 3.2 ms |
+| Peak heap usage | median | 29.9 MB | 29.9 MB |
+| | largest | 85.8 MB | 85.8 MB |
 
 For a complete flight, there is one calculation after the last fix. The other
 three calculations ran after each of the 300,015 fixes. The p99 value means that

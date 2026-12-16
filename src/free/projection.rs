@@ -148,6 +148,52 @@ struct ProjectedPath {
 }
 
 impl Level {
+    /// Returns the track bound in meters, or `None` if the span cannot
+    /// improve any route. Each pair gives the number of legs before the last
+    /// one and the length that the complete route must exceed.
+    #[inline]
+    fn track_bound<const N: usize>(
+        &self,
+        free: &FreeDistance,
+        span: Span,
+        limits: [(usize, f64); N],
+    ) -> Option<f64> {
+        let last = span.last();
+        if last < self.earliest_start {
+            return None;
+        }
+        // A valid route is not longer than the track from the earliest valid
+        // start to the end of the span, plus the distance from there to the
+        // finish.
+        let trace = &free.trace;
+        let track = trace.track(self.earliest_start, last) + TRACK_PADDING;
+        let from_last = trace.position(last).max_distance(self.goal);
+        let bound = track + from_last;
+        if limits.iter().all(|&(_, limit)| bound <= limit) {
+            return None;
+        }
+        if span.len == 1 {
+            return limits
+                .into_iter()
+                .any(|(legs, limit)| free.path_length(last, legs) + from_last > limit)
+                .then_some(bound);
+        }
+        let [a, b, c, _] = span.ends();
+        let distances = [a, b, c].map(|i| trace.position(i).max_distance(self.goal));
+        let can_improve = limits.into_iter().any(|(legs, limit)| {
+            let via_last = free.path_length(last, legs) + from_last;
+            let via = |(i, distance)| free.path_length(i, legs) + distance;
+            let longest = [a, b, c]
+                .into_iter()
+                .zip(distances)
+                .map(via)
+                .fold(via_last, f64::max);
+            let error = free.summaries[span.middle()].error[legs];
+            longest + error + BOUND_PADDING > limit
+        });
+        can_improve.then_some(bound)
+    }
+
     fn ceiling(&self) -> i32 {
         rules::max_start_altitude(self.altitude)
     }
@@ -245,10 +291,31 @@ impl Projection {
                 search.task = Task::NextLevel(Some(level.altitude));
                 // The interpolation errors of `free` need the same slope limit.
                 let has_errors = free.trace.slope() == self.slope;
+                let both = RouteSet::FREE_3_TURNPOINTS | RouteSet::FREE_5_TURNPOINTS;
+                let mut end = search.fixes;
+                if has_errors && free.selected.contains(both) {
+                    // Both searches use the same distances to the finish. Skip
+                    // the latest spans together while neither route can improve.
+                    let limits = [Turnpoints::Three, Turnpoints::Five].map(|turnpoints| {
+                        (
+                            turnpoints.legs() - 1,
+                            search.known_length(free, turnpoints) + SCREEN_TOLERANCE,
+                        )
+                    });
+                    for span in Span::cover(search.fixes) {
+                        if level.track_bound(free, span, limits).is_some() {
+                            break;
+                        }
+                        end = span.start;
+                    }
+                    if end == 0 {
+                        return;
+                    }
+                }
                 let turnpoints = selected(free.selected);
                 let is_undecided = |&turnpoints: &Turnpoints| {
                     !has_errors
-                        || Span::cover(search.fixes)
+                        || Span::cover(end)
                             .any(|span| search.screen(free, turnpoints, &level, span))
                 };
                 let undecided: Vec<_> = turnpoints.filter(is_undecided).collect();
@@ -443,39 +510,18 @@ impl Search {
         level: &Level,
         span: Span,
     ) -> bool {
-        let trace = &free.trace;
-        let first = level.earliest_start;
-        if span.last() < first {
-            return false;
-        }
-        // A valid route is not longer than the track from the earliest valid
-        // start to the end of the span, plus the distance from there to the
-        // finish.
-        let last = span.last();
-        let track = trace.track(first, last) + TRACK_PADDING;
-        let from_last = trace.position(last).max_distance(level.goal);
-        let track_bound = track + from_last;
-        let limit = self.known_length(free, turnpoints) + SCREEN_TOLERANCE;
-        if track_bound <= limit {
-            return false;
-        }
-
         let legs = turnpoints.legs() - 1;
-        let via_last = free.path_length(last, legs) + from_last;
-        if span.len > 1 {
-            let [a, b, c, _] = span.ends();
-            let via = |i| free.path_length(i, legs) + trace.position(i).max_distance(level.goal);
-            let longest = [a, b, c].into_iter().map(via).fold(via_last, f64::max);
-            let error = free.summaries[span.middle()].error[legs];
-            let [left, right] = span.halves();
-            return longest + error + BOUND_PADDING > limit
-                && (self.screen(free, turnpoints, level, right)
-                    || self.screen(free, turnpoints, level, left));
-        }
-        if via_last <= limit {
+        let limit = self.known_length(free, turnpoints) + SCREEN_TOLERANCE;
+        let Some(track_bound) = level.track_bound(free, span, [(legs, limit)]) else {
             return false;
+        };
+        if span.len > 1 {
+            let [left, right] = span.halves();
+            return self.screen(free, turnpoints, level, right)
+                || self.screen(free, turnpoints, level, left);
         }
 
+        let first = level.earliest_start;
         let path = free.path(span.start, legs);
         if free.is_valid(&path, level.ceiling()) {
             self.offer_with_best_start(free, turnpoints, path, level.finish);
@@ -609,6 +655,38 @@ mod tests {
     use super::*;
     use crate::geodesic::NEAR_SLOPE;
     use crate::testing::fix;
+
+    #[test]
+    fn shared_bound_keeps_spans_that_can_improve_only_one_route() {
+        let mut free = FreeDistance::new(RouteSet::FREE_3_TURNPOINTS | RouteSet::FREE_5_TURNPOINTS);
+        for i in 0..6 {
+            free.push(fix(0., f64::from(i % 2), 500));
+        }
+        while !free.is_final() {
+            free.step();
+        }
+        let home = fix(0., 1., 500);
+        let level = Level {
+            altitude: 500,
+            earliest_start: 0,
+            finish: Finish {
+                fix: home,
+                distance: 0.,
+            },
+            goal: Position::from(&home),
+            undecided: Vec::new(),
+        };
+        for span in [Span { start: 5, len: 1 }, Span { start: 4, len: 2 }] {
+            let possible = |three, five| {
+                level
+                    .track_bound(&free, span, [(3, three), (5, five)])
+                    .is_some()
+            };
+            assert!(possible(500_000., 500_000.));
+            assert!(possible(300_000., 600_000.));
+            assert!(!possible(500_000., 600_000.));
+        }
+    }
 
     #[test]
     fn slope_limit_for_a_distant_home() {

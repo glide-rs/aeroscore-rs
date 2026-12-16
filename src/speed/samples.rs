@@ -35,6 +35,12 @@ pub struct Samples {
     /// The index of the fix at the first sample.
     first: usize,
     samples: Vec<Sample>,
+    /// Bounds for one to `PREFIX_LEGS` legs at each fix between the first
+    /// sample (inclusive) and the last one (exclusive).
+    interpolated: Vec<[f64; PREFIX_LEGS]>,
+    /// The length of the track in meters from the earliest start to the
+    /// first sample. This can change even when the samples stay the same.
+    leading_track: f64,
 }
 
 struct Sample {
@@ -52,6 +58,7 @@ struct Sample {
 impl Samples {
     pub fn clear(&mut self) {
         self.samples.clear();
+        self.interpolated.clear();
     }
 
     /// Adds one sample for a finish and its earliest valid start.
@@ -61,12 +68,15 @@ impl Samples {
         let first = start.next_multiple_of(ALIGNMENT);
         if first != self.first {
             self.first = first;
-            self.samples.clear();
+            self.clear();
         }
         // The charge of a sample needs the complete stride after it.
         let fix = first + self.samples.len() * STRIDE;
         let next = fix + STRIDE;
         if next > finish {
+            if !self.samples.is_empty() {
+                self.leading_track = trace.track(start, first);
+            }
             return true;
         }
 
@@ -91,6 +101,15 @@ impl Samples {
         for legs in 1..=PREFIX_LEGS {
             lengths[legs] = lengths[legs].max(lengths[legs - 1]) + 2. * charge;
         }
+        if let Some(left) = self.samples.last() {
+            for i in 0..STRIDE {
+                let bounds = std::array::from_fn(|k| {
+                    let from = left.lengths[k + 1];
+                    from + (lengths[k + 1] - from) * i as f64 / STRIDE as f64
+                });
+                self.interpolated.push(bounds);
+            }
+        }
         self.samples.push(Sample {
             position,
             deviation,
@@ -100,22 +119,19 @@ impl Samples {
     }
 
     /// Returns an upper bound in meters for all prefixes with `legs` legs from
-    /// `start` or a later fix to `fix`.
+    /// the earliest start or a later fix to `fix`.
     ///
-    /// `start` must be the one of the last [`Self::prepare()`] call. The result
-    /// is infinite if there is no sample at or before `fix`.
-    pub fn upper_bound(&self, trace: &Trace, start: usize, fix: usize, legs: usize) -> f64 {
+    /// The result is infinite if there is no sample at or before `fix`.
+    pub fn upper_bound(&self, trace: &Trace, fix: usize, legs: usize) -> f64 {
         let (Some(last), Some(offset)) = (self.samples.last(), fix.checked_sub(self.first)) else {
             return f64::INFINITY;
         };
-        let left = offset / STRIDE;
-        let length = if let Some(right) = self.samples.get(left + 1) {
-            let [from, to] = [&self.samples[left], right].map(|sample| sample.lengths[legs]);
-            from + (to - from) * (offset % STRIDE) as f64 / STRIDE as f64
+        let length = if let Some(bounds) = self.interpolated.get(offset) {
+            bounds[legs - 1]
         } else {
             let last_fix = self.first + (self.samples.len() - 1) * STRIDE;
             last.lengths[legs] + trace.track(last_fix, fix)
         };
-        trace.track(start, self.first) + length + BOUND_PADDING
+        self.leading_track + length + BOUND_PADDING
     }
 }
