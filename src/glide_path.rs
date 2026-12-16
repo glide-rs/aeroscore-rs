@@ -1,6 +1,6 @@
 //! The predicted way home of a glider.
 
-use crate::geodesic::Ellipsoid;
+use crate::geodesic::{Ellipsoid, Line};
 use crate::{FinalGlide, Fix};
 
 /// The straight way from the last fix of a flight to the home of a
@@ -15,8 +15,7 @@ use crate::{FinalGlide, Fix};
 #[derive(Clone, Copy)]
 pub struct GlidePath {
     start: Fix,
-    /// The direction at the start in degrees, clockwise from north.
-    azimuth: f64,
+    line: Line,
     /// The length of the complete way in meters.
     length: f64,
     level_distance: f64,
@@ -52,7 +51,7 @@ impl GlidePath {
         };
         Self {
             start,
-            azimuth,
+            line: ellipsoid.line(&start, azimuth),
             length,
             level_distance,
             glide_ratio,
@@ -98,10 +97,12 @@ impl GlidePath {
     /// Returns the last point that is not below an altitude.
     ///
     /// Returns `None` if the complete way is below it.
-    pub fn last_point_above(&self, ellipsoid: &Ellipsoid, altitude: i32) -> Option<Finish> {
+    pub fn last_point_above(&self, altitude: i32) -> Option<Finish> {
         let distance = self.distance_above(altitude)?;
         let altitude = altitude.max(self.final_altitude);
-        let fix = ellipsoid.destination(&self.start, self.azimuth, distance, altitude);
+        let (latitude, longitude) = self.line.coordinates(distance);
+        let fix = Fix::new(self.start.time(), latitude, longitude, altitude)
+            .expect("a geodesic has valid coordinates");
         Some(Finish { fix, distance })
     }
 }
@@ -121,7 +122,7 @@ mod tests {
     #[track_caller]
     fn assert_point(path: &GlidePath, altitude: i32, expected: (f64, f64, i32)) {
         let (distance, longitude, expected_altitude) = expected;
-        let point = assert_some!(path.last_point_above(&Ellipsoid::wgs84(), altitude));
+        let point = assert_some!(path.last_point_above(altitude));
         assert_le!((point.distance - distance).abs(), 0.001);
         assert_le!((point.fix.longitude() - longitude).abs(), 1e-8);
         assert_le!(point.fix.latitude().abs(), 1e-8);
@@ -134,7 +135,7 @@ mod tests {
         assert_le!((path.level_distance() - 71_319.491).abs(), 0.001);
         assert_eq!(path.final_altitude(), 500);
 
-        assert_none!(path.last_point_above(&Ellipsoid::wgs84(), 1501));
+        assert_none!(path.last_point_above(1501));
         let longitude = |distance: f64| 8. - distance / 111_319.490_793;
         assert_point(&path, 1500, (71_319.491, longitude(71_319.491), 1500));
         assert_point(&path, 1499, (71_359.491, longitude(71_359.491), 1499));
@@ -158,7 +159,7 @@ mod tests {
         let path = path(300, 500, 40.);
         assert_eq!(path.level_distance(), path.length());
         assert_eq!(path.final_altitude(), 300);
-        assert_none!(path.last_point_above(&Ellipsoid::wgs84(), 301));
+        assert_none!(path.last_point_above(301));
         assert_point(&path, 300, (111_319.491, 7., 300));
     }
 

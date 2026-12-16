@@ -1,7 +1,9 @@
 //! Distances on the WGS84 ellipsoid, and an upper bound for them.
 
 use crate::Fix;
-use geographiclib_rs::{DirectGeodesic, InverseGeodesic};
+#[cfg(test)]
+use geographiclib_rs::DirectGeodesic;
+use geographiclib_rs::{GeodesicLine, InverseGeodesic, capability};
 
 /// The equatorial radius of the ellipsoid in meters.
 const EQUATORIAL_RADIUS: f64 = 6_378_137.;
@@ -41,6 +43,21 @@ impl Ellipsoid {
         (distance, azimuth)
     }
 
+    /// Prepares the geodesic for several distances along the same line.
+    pub fn line(&self, start: &Fix, azimuth: f64) -> Line {
+        let mask = capability::LATITUDE | capability::LONGITUDE | capability::DISTANCE_IN;
+        Line(GeodesicLine::new(
+            &self.0,
+            start.latitude(),
+            start.longitude(),
+            azimuth,
+            Some(mask),
+            None,
+            None,
+        ))
+    }
+
+    #[cfg(test)]
     /// Returns the end of the geodesic with the given start, azimuth in degrees,
     /// and length in meters.
     ///
@@ -51,6 +68,18 @@ impl Ellipsoid {
                 .direct(start.latitude(), start.longitude(), azimuth, distance);
         Fix::new(start.time(), latitude, longitude, altitude)
             .expect("a geodesic has valid coordinates")
+    }
+}
+
+/// A geodesic with a fixed start and azimuth.
+#[derive(Clone, Copy)]
+pub struct Line(GeodesicLine);
+
+impl Line {
+    pub fn coordinates(&self, distance: f64) -> (f64, f64) {
+        let mask = capability::LATITUDE | capability::LONGITUDE;
+        let (_, latitude, longitude, ..) = self.0._gen_position(false, distance, mask);
+        (latitude, longitude)
     }
 }
 
@@ -267,6 +296,14 @@ mod tests {
             let end = ellipsoid.destination(&a, azimuth, distance, 700);
             assert_le!(ellipsoid.distance(&end, &b), 1e-6, "{a:?} {b:?}");
             assert_eq!(end.altitude(), 700);
+            let line = ellipsoid.line(&a, azimuth);
+            for length in [0., distance * 0.5, distance] {
+                let direct = ellipsoid.destination(&a, azimuth, length, 700);
+                assert_eq!(
+                    line.coordinates(length),
+                    (direct.latitude(), direct.longitude())
+                );
+            }
         }
     }
 

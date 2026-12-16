@@ -99,6 +99,11 @@ pub struct Projection {
 struct Search {
     glide: FinalGlide,
     path: GlidePath,
+    /// Last turnpoint, distance along this glide, and length of the last leg.
+    /// Both routes often use the same leg, even with different starts.
+    last_leg: Option<(usize, f64, f64)>,
+    /// The last finish permitted by the start of a candidate.
+    last_finish: Option<Finish>,
     /// The number of recorded fixes.
     fixes: usize,
     task: Task,
@@ -135,6 +140,8 @@ struct Level {
 struct ProjectedPath {
     /// The length of the complete route in meters.
     length: f64,
+    /// Exact distance from the last turnpoint to the finish in meters.
+    last_leg: f64,
     /// The path to the last turnpoint.
     turnpoints: Path,
     finish: Finish,
@@ -174,6 +181,8 @@ impl Projection {
             path: GlidePath::new(free.trace.ellipsoid(), start, glide),
             fixes,
             task: Task::ImproveStarts,
+            last_leg: None,
+            last_finish: None,
             longest: [None; 2],
         };
         for turnpoints in selected(free.selected) {
@@ -309,8 +318,7 @@ impl Search {
         if earliest_start == self.fixes {
             return None;
         }
-        let ellipsoid = free.trace.ellipsoid();
-        let finish = self.path.last_point_above(ellipsoid, altitude)?;
+        let finish = self.path.last_point_above(altitude)?;
         Some(Level {
             altitude,
             earliest_start,
@@ -343,8 +351,13 @@ impl Search {
         finish: Option<Finish>,
     ) -> bool {
         let altitude = rules::min_finish_altitude(free.trace.altitude(path.start()));
-        let ellipsoid = free.trace.ellipsoid();
-        let last = self.path.last_point_above(ellipsoid, altitude);
+        let last = match self.last_finish {
+            Some(finish) if finish.fix.altitude() == altitude.max(self.path.final_altitude()) => {
+                Some(finish)
+            }
+            _ => self.path.last_point_above(altitude),
+        };
+        self.last_finish = last;
         let mut is_longer = false;
         for finish in [last, finish].into_iter().flatten() {
             is_longer |= self.improve(free, turnpoints, path, finish);
@@ -363,13 +376,32 @@ impl Search {
         finish: Finish,
     ) -> bool {
         let legs = turnpoints.legs();
-        let last = free.trace.fixes()[path.last_turnpoint(legs)];
-        let length = path.length + free.trace.ellipsoid().distance(&last, &finish.fix);
+        let last = path.last_turnpoint(legs);
+        let distance = match self.last_leg {
+            Some((index, along, distance)) if index == last && along == finish.distance => distance,
+            _ => {
+                let bound = free
+                    .trace
+                    .position(last)
+                    .max_distance(Position::from(&finish.fix));
+                if path.length + bound <= self.known_length(free, turnpoints) {
+                    return false;
+                }
+                let distance = free
+                    .trace
+                    .ellipsoid()
+                    .distance(&free.trace.fixes()[last], &finish.fix);
+                self.last_leg = Some((last, finish.distance, distance));
+                distance
+            }
+        };
+        let length = path.length + distance;
         if length <= self.known_length(free, turnpoints) {
             return false;
         }
         let route = ProjectedPath {
             length,
+            last_leg: distance,
             turnpoints: path,
             finish,
         };
@@ -521,7 +553,7 @@ impl Search {
         let bend = route.finish.distance;
         let distance = |fix| trace.ellipsoid().distance(&last, fix);
         let to_current = distance(&trace.fixes()[self.fixes - 1]);
-        let to_finish = distance(&route.finish.fix);
+        let to_finish = route.last_leg;
         let to_home = if bend == way.length() {
             to_finish
         } else {
