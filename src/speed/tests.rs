@@ -19,6 +19,23 @@ fn degrees(degrees: f64) -> f64 {
     Ellipsoid::wgs84().distance(&fix(0., 0., 0), &fix(0., degrees, 0))
 }
 
+#[test]
+fn cached_legs_survive_collisions() {
+    let mut trace = Trace::new();
+    for i in 0..150 {
+        trace.push(equator(i, f64::from(i), 500));
+    }
+    // More pairs than cache slots. Revisit them in the opposite order.
+    for end in (1..150).chain((1..150).rev()) {
+        for start in 0..end {
+            assert_eq!(
+                trace.cached_distance(start, end),
+                trace.distance(start, end)
+            );
+        }
+    }
+}
+
 /// Returns the number of steps.
 fn solve(routes: &mut SpeedRoutes) -> usize {
     let mut steps = 0;
@@ -56,7 +73,7 @@ fn valid_length(trace: &Trace, route: &[usize]) -> Option<f64> {
         && finish < trace.len()
         && trace.time(finish).abs_diff(trace.time(start)) <= 7200
         && trace.altitude(start) <= trace.altitude(finish);
-    is_valid.then(|| trace.connect(route, Trace::distance).length)
+    is_valid.then(|| route.windows(2).map(|w| trace.distance(w[0], w[1])).sum())
 }
 
 /// Checks that both routes obey the rules, and returns their lengths in meters.

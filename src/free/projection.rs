@@ -68,7 +68,7 @@ use crate::geodesic::{FAR_SLOPE, NEAR_LIMIT, Position};
 use crate::glide_path::{Finish, GlidePath};
 use crate::path::Path;
 use crate::span::Span;
-use crate::{FinalGlide, rules};
+use crate::{FinalGlide, RouteSet, rules};
 
 /// The difference between two levels in meters.
 ///
@@ -176,13 +176,20 @@ impl Projection {
             task: Task::ImproveStarts,
             longest: [None; 2],
         };
-        for turnpoints in selected(free) {
+        for turnpoints in selected(free.selected) {
             search.offer(free, turnpoints, Path::at(fixes - 1), None);
             if let Some(path) = previous[turnpoints as usize] {
                 search.offer(free, turnpoints, path.turnpoints, None);
             }
         }
         self.search = Some(search);
+    }
+
+    /// The distance before the descent on the latest plan.
+    pub fn level_distance(&self) -> Option<f64> {
+        self.search
+            .as_ref()
+            .map(|search| search.path.level_distance())
     }
 
     /// Returns `true` if the search for the latest plan is complete.
@@ -209,15 +216,15 @@ impl Projection {
 
     /// Does one small part of the search for the latest plan.
     ///
-    /// The search for the real routes must be final for the same fixes. A call
-    /// in the final state has no effect.
-    pub fn step(&mut self, free: &FreeDistance) {
+    /// The search for the real routes must be final for the same fixes. Only
+    /// its distance cache changes. A call in the final state has no effect.
+    pub fn step(&mut self, free: &mut FreeDistance) {
         let Some(search) = &mut self.search else {
             return;
         };
         match std::mem::replace(&mut search.task, Task::Done) {
             Task::ImproveStarts => {
-                for turnpoints in selected(free) {
+                for turnpoints in selected(free.selected) {
                     search.improve_start(free, turnpoints);
                 }
                 search.task = Task::NextLevel(None);
@@ -229,12 +236,13 @@ impl Projection {
                 search.task = Task::NextLevel(Some(level.altitude));
                 // The interpolation errors of `free` need the same slope limit.
                 let has_errors = free.trace.slope() == self.slope;
+                let turnpoints = selected(free.selected);
                 let is_undecided = |&turnpoints: &Turnpoints| {
                     !has_errors
                         || Span::cover(search.fixes)
                             .any(|span| search.screen(free, turnpoints, &level, span))
                 };
-                let undecided: Vec<_> = selected(free).filter(is_undecided).collect();
+                let undecided: Vec<_> = turnpoints.filter(is_undecided).collect();
                 if !undecided.is_empty() {
                     search.task = Task::SearchTable(Level { undecided, ..level });
                 }
@@ -270,8 +278,7 @@ fn slope(trace: &Trace, glide: FinalGlide) -> f64 {
 }
 
 /// Returns the selected numbers of turnpoints.
-fn selected(free: &FreeDistance) -> impl Iterator<Item = Turnpoints> {
-    let selected = free.selected;
+fn selected(selected: RouteSet) -> impl Iterator<Item = Turnpoints> {
     let all = [Turnpoints::Three, Turnpoints::Five].into_iter();
     all.filter(move |turnpoints| selected.contains(turnpoints.route()))
 }
@@ -382,7 +389,7 @@ impl Search {
     /// the known ones.
     fn offer_with_best_start(
         &mut self,
-        free: &FreeDistance,
+        free: &mut FreeDistance,
         turnpoints: Turnpoints,
         path: Path,
         finish: Finish,
@@ -399,7 +406,7 @@ impl Search {
     /// that these prefixes cannot give.
     fn screen(
         &mut self,
-        free: &FreeDistance,
+        free: &mut FreeDistance,
         turnpoints: Turnpoints,
         level: &Level,
         span: Span,
@@ -414,23 +421,26 @@ impl Search {
         // finish.
         let last = span.last();
         let track = trace.track(first, last) + TRACK_PADDING;
-        let track_bound = track + trace.position(last).max_distance(level.goal);
+        let from_last = trace.position(last).max_distance(level.goal);
+        let track_bound = track + from_last;
         let limit = self.known_length(free, turnpoints) + SCREEN_TOLERANCE;
         if track_bound <= limit {
             return false;
         }
 
         let legs = turnpoints.legs() - 1;
-        let via = |i| free.path_length(i, legs) + trace.position(i).max_distance(level.goal);
+        let via_last = free.path_length(last, legs) + from_last;
         if span.len > 1 {
-            let longest = span.ends().into_iter().map(via).fold(0., f64::max);
+            let [a, b, c, _] = span.ends();
+            let via = |i| free.path_length(i, legs) + trace.position(i).max_distance(level.goal);
+            let longest = [a, b, c].into_iter().map(via).fold(via_last, f64::max);
             let error = free.summaries[span.middle()].error[legs];
             let [left, right] = span.halves();
             return longest + error + BOUND_PADDING > limit
                 && (self.screen(free, turnpoints, level, right)
                     || self.screen(free, turnpoints, level, left));
         }
-        if via(span.start) <= limit {
+        if via_last <= limit {
             return false;
         }
 
@@ -442,8 +452,8 @@ impl Search {
         // The route with the earliest valid start can be sufficient to exclude
         // all others.
         if first <= path.second() {
-            let change =
-                trace.distance(first, path.second()) - trace.distance(path.start(), path.second());
+            let change = free.trace.cached_distance(first, path.second())
+                - free.trace.cached_distance(path.start(), path.second());
             let path = path.with_start(first, change);
             self.offer_with_best_start(free, turnpoints, path, level.finish);
         }
@@ -454,19 +464,23 @@ impl Search {
     /// of the table for the level.
     fn search_table(
         &mut self,
-        free: &FreeDistance,
+        free: &mut FreeDistance,
         turnpoints: Turnpoints,
         level: &Level,
         table: &Table,
         span: Span,
     ) {
         let legs = turnpoints.legs() - 1;
-        let via = |entry| {
+        let via = |free: &FreeDistance, entry| {
             let position = free.trace.position(table.fix(entry));
             table.length(entry, legs) + position.max_distance(level.goal)
         };
         if span.len > 4 {
-            let longest = span.ends().into_iter().map(via).fold(0., f64::max);
+            let longest = span
+                .ends()
+                .into_iter()
+                .map(|i| via(free, i))
+                .fold(0., f64::max);
             let bound = longest + table.interpolation_error(span, legs) + BOUND_PADDING;
             if bound > self.known_length(free, turnpoints) + SEARCH_TOLERANCE {
                 let [left, right] = span.halves();
@@ -476,7 +490,7 @@ impl Search {
             return;
         }
         for entry in (span.start..=span.last()).rev() {
-            if via(entry) > self.known_length(free, turnpoints) + SEARCH_TOLERANCE {
+            if via(free, entry) > self.known_length(free, turnpoints) + SEARCH_TOLERANCE {
                 let path = table.path(free, entry, legs);
                 self.offer_with_best_start(free, turnpoints, path, level.finish);
             }
@@ -491,15 +505,15 @@ impl Search {
     ///
     /// The bounds use the convex distance to the way home, see [`GlidePath`]. At
     /// greater distances, this function can miss a better start.
-    fn improve_start(&mut self, free: &FreeDistance, turnpoints: Turnpoints) {
+    fn improve_start(&mut self, free: &mut FreeDistance, turnpoints: Turnpoints) {
         let Some(route) = self.longest[turnpoints as usize] else {
             return;
         };
-        let trace = &free.trace;
         let path = route.turnpoints;
         let next = path.second();
+        let first_leg = free.trace.cached_distance(path.start(), next);
+        let trace = &free.trace;
         let last = trace.fixes()[path.last_turnpoint(turnpoints.legs())];
-        let first_leg = trace.distance(path.start(), next);
         // The legs between the first and the last turnpoint do not change.
         let rest = path.length - first_leg;
 
@@ -508,7 +522,11 @@ impl Search {
         let distance = |fix| trace.ellipsoid().distance(&last, fix);
         let to_current = distance(&trace.fixes()[self.fixes - 1]);
         let to_finish = distance(&route.finish.fix);
-        let to_home = distance(&self.glide.home());
+        let to_home = if bend == way.length() {
+            to_finish
+        } else {
+            distance(&self.glide.home())
+        };
         // Returns an upper bound for the last leg to all finishes that the
         // altitude of a start permits, or `None` if it permits none. A convex
         // function is not above the line between two of its points.
@@ -532,9 +550,11 @@ impl Search {
                 continue;
             };
             let longest = if span.len == 1 {
-                trace.max_distance(span.start, next)
+                free.trace.max_distance(span.start, next)
             } else {
-                let distances = span.ends().map(|start| trace.max_distance(start, next));
+                let distances = span
+                    .ends()
+                    .map(|start| free.trace.max_distance(start, next));
                 let error = free.summaries[span.middle()].error[0] + BOUND_PADDING;
                 distances.into_iter().fold(0., f64::max) + error
             };
@@ -546,7 +566,7 @@ impl Search {
                 spans.extend(span.halves());
                 continue;
             }
-            let change = trace.distance(span.start, next) - first_leg;
+            let change = free.trace.cached_distance(span.start, next) - first_leg;
             self.offer(free, turnpoints, path.with_start(span.start, change), None);
         }
     }

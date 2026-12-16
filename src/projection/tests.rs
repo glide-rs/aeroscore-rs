@@ -90,6 +90,7 @@ fn assert_valid(routes: &ProjectedRoutes, fixes: &[Fix], real: [f64; 2], name: &
     let ellipsoid = Ellipsoid::wgs84();
     let last = fixes[fixes.len() - 1];
     let path = GlidePath::new(&ellipsoid, last, routes.glide());
+    assert_eq!(routes.level_distance(), path.level_distance(), "{name}");
     for ((route, real), max_points) in projected(routes).into_iter().zip(real).zip([7, 5]) {
         let points: Vec<_> = route
             .points()
