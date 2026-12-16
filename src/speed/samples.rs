@@ -19,7 +19,7 @@ use super::trace::Trace;
 use crate::geodesic::Position;
 
 /// The number of fixes from one sample to the next.
-const STRIDE: usize = 32;
+const STRIDE: usize = 16;
 
 /// The first sample is at a multiple of this index.
 ///
