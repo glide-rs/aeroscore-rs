@@ -222,23 +222,34 @@ enum Task {
 }
 
 /// The longest prefix to one fix with a fixed number of legs.
-#[derive(Clone, Copy)]
 struct Prefix {
     /// The longest path without a ceiling.
     path: Path,
-    /// The result of the last search with a ceiling that found a path.
-    restricted: Option<Path>,
-    reduction: Reduction,
+    /// Few prefixes need a search with a ceiling. Keep its result out of the
+    /// array that every search reads for the unrestricted lengths.
+    restriction: Option<Box<Restriction>>,
 }
 
 impl From<Path> for Prefix {
     fn from(path: Path) -> Self {
         Self {
             path,
-            restricted: None,
-            reduction: Reduction::default(),
+            restriction: None,
         }
     }
+}
+
+impl Prefix {
+    fn restriction(&self) -> Restriction {
+        self.restriction.as_deref().copied().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Restriction {
+    /// The result of the last search with a ceiling that found a path.
+    path: Option<Path>,
+    reduction: Reduction,
 }
 
 /// A lower bound for the length that prefixes lose because of a ceiling.
@@ -620,7 +631,7 @@ impl FreeDistance {
         }
         if legs <= PREFIX_LEGS && ceiling != NO_CEILING {
             let prefix = self.prefix(end, legs);
-            if let Some(path) = prefix.restricted
+            if let Some(path) = prefix.restriction().path
                 && self.is_valid(&path, ceiling)
             {
                 search.offer(path);
@@ -700,7 +711,7 @@ impl FreeDistance {
         let track = self.trace.track(a, b) + BOUND_PADDING;
         [(a, b), (b, a)].into_iter().any(|(fix, other)| {
             let prefix = self.prefix(fix, legs);
-            let length = prefix.path.length - prefix.reduction.loss(search.ceiling);
+            let length = prefix.path.length - prefix.restriction().reduction.loss(search.ceiling);
             length + track + self.trace.max_distance(other, search.end) <= search.length
         })
     }
@@ -747,13 +758,13 @@ impl FreeDistance {
             return None;
         }
 
-        let prefix = self.prefix(fix, legs);
-        let reduction = prefix.reduction;
+        let restriction = self.prefix(fix, legs).restriction();
+        let reduction = restriction.reduction;
         let limit = path.length - reduction.loss(ceiling);
         if limit + distance <= search.length {
             return None;
         }
-        if let Some(restricted) = prefix.restricted
+        if let Some(restricted) = restriction.path
             && self.is_valid(&restricted, ceiling)
         {
             search.offer(restricted.extend(legs, search.end, distance));
@@ -810,11 +821,12 @@ impl FreeDistance {
     fn restrict_prefix(&mut self, search: &Search) {
         let (end, legs) = (search.end, search.legs);
         let prefix = &mut self.prefixes[end][legs - 1];
-        prefix.reduction = Reduction {
+        let restriction = prefix.restriction.get_or_insert_default();
+        restriction.reduction = Reduction {
             ceiling: search.ceiling,
             loss: prefix.path.length - search.length,
         };
-        prefix.restricted = search.path.or(prefix.restricted);
+        restriction.path = search.path.or(restriction.path);
 
         for span in Span::containing(end, self.done) {
             let [a, b] = span.halves().map(|half| self.reduction(half, legs));
@@ -927,7 +939,7 @@ impl FreeDistance {
 
     fn reduction(&self, span: Span, legs: usize) -> Reduction {
         if span.len == 1 {
-            self.prefix(span.start, legs).reduction
+            self.prefix(span.start, legs).restriction().reduction
         } else {
             self.summaries[span.middle()].reductions[legs - 1]
         }
