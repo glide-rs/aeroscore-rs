@@ -28,6 +28,8 @@ pub struct Trace {
     /// [`Span::middle()`].
     summaries: Vec<Summary>,
     slope: f64,
+    /// The start, end, and exact length in meters of recently used legs.
+    distances: Vec<(usize, usize, f64)>,
 }
 
 /// The properties of all fixes in a span.
@@ -48,6 +50,7 @@ impl Trace {
             track: Vec::new(),
             summaries: Vec::new(),
             slope: NEAR_SLOPE,
+            distances: Vec::new(),
         }
     }
 
@@ -123,14 +126,32 @@ impl Trace {
         self.positions[a].max_distance(self.positions[b])
     }
 
+    /// Searches for successive finishes often use the same long legs. Keep
+    /// one pair of fixes per slot, so a collision only costs a calculation.
+    pub fn cached_distance(&mut self, a: usize, b: usize) -> f64 {
+        const SLOTS: usize = 8_192;
+        if self.distances.is_empty() {
+            self.distances.resize(SLOTS, (usize::MAX, usize::MAX, 0.));
+        }
+        let slot = a.wrapping_mul(65_599).wrapping_add(b) % SLOTS;
+        let (start, end, distance) = self.distances[slot];
+        if (start, end) == (a, b) {
+            return distance;
+        }
+        let distance = self.distance(a, b);
+        self.distances[slot] = (a, b, distance);
+        distance
+    }
+
     /// Returns the distance between two fixes in meters, or an upper bound that
     /// is at most 5 cm too long.
-    pub fn estimate(&self, a: usize, b: usize) -> f64 {
-        let bound = self.max_distance(a, b);
+    ///
+    /// `bound` is the result of [`Self::max_distance()`] for the same fixes.
+    pub fn estimate(&mut self, a: usize, b: usize, bound: f64) -> f64 {
         if bound <= MAX_ESTIMATE {
             bound
         } else {
-            self.distance(a, b)
+            self.cached_distance(a, b)
         }
     }
 
@@ -200,7 +221,11 @@ impl Trace {
     /// Returns the path through all given fixes.
     ///
     /// `distance` returns the length of a leg between two fixes in meters.
-    pub fn connect(&self, fixes: &[usize], distance: impl Fn(&Self, usize, usize) -> f64) -> Path {
+    pub fn connect(
+        &mut self,
+        fixes: &[usize],
+        distance: impl Fn(&mut Self, usize, usize) -> f64,
+    ) -> Path {
         let legs = fixes.windows(2).enumerate();
         legs.fold(Path::at(fixes[0]), |path, (i, leg)| {
             path.extend(i, leg[1], distance(self, leg[0], leg[1]))

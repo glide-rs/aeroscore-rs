@@ -475,7 +475,7 @@ impl SpeedRoutes {
         }
         let legs = turnpoints.legs();
         let fixes: Vec<_> = path.fixes(legs).collect();
-        let mut path = self.trace.connect(&fixes, Trace::distance);
+        let mut path = self.trace.connect(&fixes, Trace::cached_distance);
         let [two, three] = &mut self.longest;
         if turnpoints == Turnpoints::Two && path.length > two.length {
             *two = path;
@@ -509,7 +509,7 @@ impl SpeedRoutes {
     /// Changes a path so that it ends at `end` and is valid.
     ///
     /// The length is an [estimate](Trace::estimate()).
-    fn with_valid_start(&self, path: Path, legs: usize, end: usize) -> Path {
+    fn with_valid_start(&mut self, path: Path, legs: usize, end: usize) -> Path {
         let start = self.window.start;
         let mut fixes = [end; PREFIX_LEGS + 2];
         for (fix, known) in fixes.iter_mut().zip(path.fixes(legs - 1)) {
@@ -519,7 +519,9 @@ impl SpeedRoutes {
         if !self.is_valid_start(fixes[0]) || first_leg(start) > first_leg(fixes[0]) {
             fixes[0] = start;
         }
-        self.trace.connect(&fixes[..=legs], Trace::estimate)
+        self.trace.connect(&fixes[..=legs], |trace, a, b| {
+            trace.estimate(a, b, trace.max_distance(a, b))
+        })
     }
 
     fn is_valid_start(&self, start: usize) -> bool {
@@ -577,7 +579,7 @@ impl SpeedRoutes {
     /// be long enough.
     ///
     /// The span has no fix before the first valid start of the window.
-    fn examine(&self, span: Span, search: &mut Search) -> Result<Verdict, MissingPrefix> {
+    fn examine(&mut self, span: Span, search: &mut Search) -> Result<Verdict, MissingPrefix> {
         let start = self.window.start;
         // The prefix and a detour along the track to the last fix of the span
         // are not longer than the track to this fix.
@@ -596,7 +598,7 @@ impl SpeedRoutes {
     ///
     /// `from_last` is the distance bound from the last fix of the span to the
     /// end of the search in meters.
-    fn examine_starts(&self, span: Span, from_last: f64, search: &mut Search) -> Verdict {
+    fn examine_starts(&mut self, span: Span, from_last: f64, search: &mut Search) -> Verdict {
         let bound = self.max_distance_from_span(span, from_last, search.end);
         if bound <= search.length + SEARCH_TOLERANCE[1] {
             return Verdict::Excluded;
@@ -609,7 +611,7 @@ impl SpeedRoutes {
         if span.len > 1 {
             return Verdict::Split;
         }
-        let distance = self.trace.estimate(span.start, search.end);
+        let distance = self.trace.estimate(span.start, search.end, from_last);
         search.offer(Path::at(span.start).extend(0, search.end, distance));
         Verdict::Excluded
     }
@@ -678,7 +680,7 @@ impl SpeedRoutes {
     /// - If x is the start, the path is not longer than the width plus
     ///   `d(b, q)`. The span must also contain a valid start.
     fn examine_turnpoints(
-        &self,
+        &mut self,
         span: Span,
         from_b: f64,
         search: &mut Search,
@@ -686,7 +688,7 @@ impl SpeedRoutes {
         let (trace, legs) = (&self.trace, search.legs - 1);
         let [a, b] = [span.start, span.last()];
         if span.len == 1 {
-            self.prefix_limit(b, legs, from_b, search)?;
+            self.prefix_limit(span, b, from_b, from_b, search)?;
             return Ok(Verdict::Excluded);
         }
 
@@ -703,31 +705,23 @@ impl SpeedRoutes {
             }
         }
 
-        let max_prefix = |fix, margin, search: &mut Search| {
-            if span.len >= LONG_SPAN {
-                let start = self.window.start;
-                Ok(self.samples.upper_bound(trace, start, fix, legs))
-            } else {
-                self.prefix_limit(fix, legs, margin, search)
-            }
-        };
         let detour = width + from_b;
         let error = 2. * trace.slope() * trace.deviation(span)
             + max_excess(trace.track(self.window.start, b));
-        let prefix = max_prefix(a, detour.min(from_a + error), search)?;
+        let prefix = self.prefix_limit(span, a, from_a, detour.min(from_a + error), search)?;
         let target = search.length + tolerance;
         if prefix + detour <= target {
             return Ok(Verdict::Excluded);
         }
 
         let has_start = legs == 1 && detour > target;
-        let lowest = trace.lowest_altitude(span);
+        let lowest = self.trace.lowest_altitude(span);
         if prefix + from_a + error > target || has_start && lowest <= self.window.ceiling {
             return Ok(Verdict::Split);
         }
-        let chord = trace.position(a).chord(trace.position(b));
+        let chord = self.trace.position(a).chord(self.trace.position(b));
         let margin = from_b + error.max(width - chord);
-        let prefix = max_prefix(b, margin, search)?;
+        let prefix = self.prefix_limit(span, b, from_b, margin, search)?;
         if prefix + margin > search.length + tolerance {
             return Ok(Verdict::Split);
         }
@@ -739,27 +733,31 @@ impl SpeedRoutes {
 
     /// Returns an upper bound in meters for the valid prefixes to a fix.
     ///
-    /// The bound is either small enough to exclude all paths of the search with
+    /// For long spans, only the samples give a bound. For shorter spans,
+    /// the bound is either small enough to exclude all paths of the search with
     /// this prefix and a last part of `margin` meters, or it is the length of
     /// the longest prefix. In the second case, this method also offers the path
-    /// with this prefix to the search.
+    /// with this prefix to the search. `bound` is the distance bound from
+    /// `fix` to the end of the search.
     fn prefix_limit(
-        &self,
+        &mut self,
+        span: Span,
         fix: usize,
-        legs: usize,
+        bound: f64,
         margin: f64,
         search: &mut Search,
     ) -> Result<f64, MissingPrefix> {
+        let legs = search.legs - 1;
         let length = search.length - margin;
         let start = self.window.start;
         let limit = self.samples.upper_bound(&self.trace, start, fix, legs);
-        if limit <= length {
+        if span.len >= LONG_SPAN || limit <= length {
             return Ok(limit);
         }
 
         let missing = MissingPrefix { end: fix, length };
-        let prefix = self.prefix(fix, legs);
-        if !self.has_correct_limit(prefix) {
+        let prefix = *self.prefix(fix, legs);
+        if !self.has_correct_limit(&prefix) {
             return Err(missing);
         }
         if prefix.limit > length {
@@ -767,8 +765,8 @@ impl SpeedRoutes {
             if path.length < prefix.limit || !self.is_valid_start(path.start()) {
                 return Err(missing);
             }
-            if path.length + self.trace.max_distance(fix, search.end) > search.length {
-                let distance = self.trace.estimate(fix, search.end);
+            if path.length + bound > search.length {
+                let distance = self.trace.estimate(fix, search.end, bound);
                 search.offer(path.extend(legs, search.end, distance));
             }
         }
