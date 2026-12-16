@@ -1,6 +1,9 @@
 use crate::Fix;
 use crate::geodesic::{Ellipsoid, FAR_SLOPE, NEAR_LIMIT, NEAR_SLOPE, Position};
 
+/// The number of slots for legs with different finishes. Must be a power of two.
+const LEG_SLOTS: usize = 4096;
+
 /// The fixes of a flight, and values that depend only on them.
 ///
 /// The *track* connects the recorded fixes in order. The track between two
@@ -13,6 +16,8 @@ pub struct Trace {
     places: Vec<usize>,
     /// The last end and distance in meters for each start place.
     distances: Vec<(usize, f64)>,
+    /// Searches with different ceilings often return to an earlier finish.
+    recent_legs: Vec<(u64, f64)>,
     /// The last end and distance bounds for each even and odd pair of fixes.
     bounds: Vec<(usize, [f64; 2])>,
     /// The lowest altitude from the first fix to each fix in meters.
@@ -30,6 +35,7 @@ impl Trace {
             positions: Vec::new(),
             places: Vec::new(),
             distances: Vec::new(),
+            recent_legs: Vec::new(),
             bounds: Vec::new(),
             lowest: Vec::new(),
             track: Vec::new(),
@@ -111,7 +117,21 @@ impl Trace {
         if previous == end {
             return distance;
         }
-        let distance = self.distance(start, end);
+        if self.recent_legs.is_empty() {
+            self.recent_legs.resize(LEG_SLOTS, (u64::MAX, 0.));
+        }
+        // Pack the two 32-bit fix indices and use the high bits of the product
+        // so that both indices affect the slot. A collision only costs a miss.
+        let key = (start as u64) << 32 | end as u64;
+        let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - LEG_SLOTS.ilog2())) as usize;
+        let (stored, cached) = self.recent_legs[slot];
+        let distance = if stored == key {
+            cached
+        } else {
+            let distance = self.distance(start, end);
+            self.recent_legs[slot] = (key, distance);
+            distance
+        };
         self.distances[start] = (end, distance);
         distance
     }
@@ -171,6 +191,22 @@ mod tests {
         }
         for end in [0, 2, 3, 4, 2] {
             for start in [0, 1] {
+                assert_eq!(
+                    trace.cached_distance(start, end),
+                    trace.distance(start, end)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distances_after_revisiting_finishes() {
+        let mut trace = Trace::new();
+        for i in 0..100 {
+            trace.push(fix(50., 6. + i as f64 / 100., 500));
+        }
+        for end in (1..100).chain((1..100).rev()) {
+            for start in 0..end {
                 assert_eq!(
                     trace.cached_distance(start, end),
                     trace.distance(start, end)
