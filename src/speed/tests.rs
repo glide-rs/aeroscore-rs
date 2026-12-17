@@ -361,21 +361,17 @@ fn long_waits_and_circles() {
     }
 }
 
-/// Returns the length in meters of a long prefix that begins at or after
-/// `start`.
+/// Returns the greatest distance in meters from each fix before `finish` to a fix
+/// between `start` and itself, and the index of that fix.
 ///
-/// It uses the fix with the greatest distance for each leg, from the last leg to
-/// the first one.
-fn length_with_farthest_fixes(trace: &Trace, start: usize, end: usize, legs: usize) -> f64 {
-    let mut length = 0.;
-    let mut next = end;
-    for _ in 0..legs {
-        let distances = (start..=next).map(|fix| (trace.distance(fix, next), fix));
-        let (distance, fix) = distances.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        length += distance;
-        next = fix;
-    }
-    length
+/// The first item is for `start`.
+fn farthest_fixes(trace: &Trace, start: usize, finish: usize) -> Vec<(f64, usize)> {
+    (start..finish)
+        .map(|next| {
+            let distances = (start..=next).map(|fix| (trace.distance(fix, next), fix));
+            distances.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+        })
+        .collect()
 }
 
 #[test]
@@ -414,9 +410,15 @@ fn samples_bound_the_prefixes() {
                 let finish = 1 + rng.index(trace.len() - 1);
                 let start = rng.index(finish);
                 while !samples.prepare(&trace, start, finish) {}
+                let farthest = farthest_fixes(&trace, start, finish);
                 for end in start..finish {
+                    // A long prefix uses the farthest fix for each leg, from the
+                    // last leg to the first one.
+                    let (mut length, mut next) = (0., end);
                     for legs in 1..=PREFIX_LEGS {
-                        let length = length_with_farthest_fixes(&trace, start, end, legs);
+                        let (distance, fix) = farthest[next - start];
+                        length += distance;
+                        next = fix;
                         let bound = samples.upper_bound(&trace, end, legs);
                         assert_le!(length, bound, "{name}: {start} {end} {legs}");
                     }

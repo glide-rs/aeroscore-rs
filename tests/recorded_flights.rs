@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod common;
 
@@ -269,18 +269,85 @@ fn complete_flights() {
     });
 }
 
-/// Calculates the routes after each fix.
-#[test]
-#[ignore = "slow, runs in a separate CI job"]
-fn flights_in_progress() {
-    glob!("flights/*.igc.gz", |path| {
-        let mut optimizer = ContestOptimizer::all();
-        for fix in fixes(path) {
-            optimizer.push(fix).unwrap();
-            optimizer.solve();
+/// Creates one test for each flight and each slow check, so that the checks of
+/// different flights can run at the same time.
+macro_rules! slow_tests {
+    ($($test:ident: $name:literal,)*) => {
+        /// The names of the flights with slow tests.
+        const SLOW_TESTS: &[&str] = &[$($name),*];
+
+        mod flights_in_progress {
+            $(
+                #[test]
+                #[ignore = "slow, runs in a separate CI job"]
+                fn $test() {
+                    super::flights_in_progress($name);
+                }
+            )*
         }
-        assert_distances(path, &solve(&mut optimizer));
+
+        mod projections_in_progress {
+            $(
+                #[test]
+                #[ignore = "slow, runs in a separate CI job"]
+                fn $test() {
+                    super::projections_in_progress($name);
+                }
+            )*
+        }
+
+        mod closing_routes_in_progress {
+            $(
+                #[test]
+                #[ignore = "slow, runs in a separate CI job"]
+                fn $test() {
+                    super::closing_routes_in_progress($name);
+                }
+            )*
+        }
+    };
+}
+
+slow_tests! {
+    local_40km: "local-40km",
+    wave_210km: "wave-210km",
+    mountains_407km: "mountains-407km",
+    no_pressure_altitude_440km: "no-pressure-altitude-440km",
+    landout_512km: "landout-512km",
+    slow_logger_528km: "slow-logger-528km",
+    altitude_rule_592km: "altitude-rule-592km",
+    altitude_rule_709km: "altitude-rule-709km",
+    triangle_776km: "triangle-776km",
+    thermals_1023km: "thermals-1023km",
+    wave_1189km: "wave-1189km",
+    altitude_rule_1605km: "altitude-rule-1605km",
+    gps_jump_1632km: "gps-jump-1632km",
+    wave_2885km: "wave-2885km",
+    gps_jump_6277km: "gps-jump-6277km",
+}
+
+#[test]
+fn slow_tests_for_all_flights() {
+    glob!("flights/*.igc.gz", |path| {
+        let file_name = path.file_name().unwrap().to_str().unwrap();
+        let name = file_name.strip_suffix(".igc.gz").unwrap();
+        assert!(SLOW_TESTS.contains(&name), "{name}");
     });
+}
+
+fn flight_path(name: &str, extension: &str) -> PathBuf {
+    Path::new("tests/flights").join(format!("{name}.{extension}"))
+}
+
+/// Calculates the routes after each fix.
+fn flights_in_progress(name: &str) {
+    let path = &flight_path(name, "igc.gz");
+    let mut optimizer = ContestOptimizer::all();
+    for fix in fixes(path) {
+        optimizer.push(fix).unwrap();
+        optimizer.solve();
+    }
+    assert_distances(path, &solve(&mut optimizer));
 }
 
 #[derive(Deserialize)]
@@ -496,47 +563,42 @@ fn projections_of_a_high_start() {
 }
 
 /// Projects each flight after each fix, and interrupts some of the projections.
-#[test]
-#[ignore = "slow, runs in a separate CI job"]
-fn projections_in_progress() {
-    glob!("flights/*.toml", |path| {
-        let name = path.file_stem().unwrap().to_str().unwrap();
-        let glide = glide_home(path);
-        let fixes = match metadata(path).weglide {
-            Some(weglide) => section(path, &weglide),
-            None => fixes(&path.with_extension("igc.gz")),
-        };
-        let selected = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
-        let [mut live, mut without_projections] = [0; 2].map(|_| ContestOptimizer::new(selected));
-        for (i, &fix) in fixes.iter().enumerate() {
-            live.push(fix).unwrap();
-            without_projections.push(fix).unwrap();
-            without_projections.solve();
-            let mut steps = 0..500;
-            live.project_while(glide, || i % 10 != 0 || steps.next().is_some());
-            if i % 5_000 == 4_999 || i == fixes.len() - 1 {
-                let name = format!("{name}: fix {i}");
-                let routes = live.project(glide);
-                assert_projected(&routes, &fixes[..=i], &name);
+fn projections_in_progress(name: &str) {
+    let path = &flight_path(name, "toml");
+    let glide = glide_home(path);
+    let fixes = match metadata(path).weglide {
+        Some(weglide) => section(path, &weglide),
+        None => fixes(&path.with_extension("igc.gz")),
+    };
+    let selected = RouteSet::FREE_5_TURNPOINTS | RouteSet::FREE_3_TURNPOINTS;
+    let [mut live, mut without_projections] = [0; 2].map(|_| ContestOptimizer::new(selected));
+    for (i, &fix) in fixes.iter().enumerate() {
+        live.push(fix).unwrap();
+        without_projections.push(fix).unwrap();
+        without_projections.solve();
+        let mut steps = 0..500;
+        live.project_while(glide, || i % 10 != 0 || steps.next().is_some());
+        if i % 5_000 == 4_999 || i == fixes.len() - 1 {
+            let name = format!("{name}: fix {i}");
+            let routes = live.project(glide);
+            assert_projected(&routes, &fixes[..=i], &name);
 
-                let mut scratch = ContestOptimizer::new(selected);
-                for &fix in &fixes[..=i] {
-                    scratch.push(fix).unwrap();
-                }
-                assert_projected(&scratch.project(glide), &fixes[..=i], &name);
+            let mut scratch = ContestOptimizer::new(selected);
+            for &fix in &fixes[..=i] {
+                scratch.push(fix).unwrap();
             }
+            assert_projected(&scratch.project(glide), &fixes[..=i], &name);
         }
-        // An interrupted search for real routes can select another one of
-        // several routes with almost the same length.
-        let [live, expected] = [live.solve(), without_projections.solve()];
-        let distances = |routes: Routes| {
-            [routes.free_5_turnpoints, routes.free_3_turnpoints]
-                .map(|route| route.unwrap().distance())
-        };
-        for (distance, expected) in distances(live).into_iter().zip(distances(expected)) {
-            assert_le!((distance - expected).abs(), TOLERANCE, "{name}");
-        }
-    });
+    }
+    // An interrupted search for real routes can select another one of
+    // several routes with almost the same length.
+    let [live, expected] = [live.solve(), without_projections.solve()];
+    let distances = |routes: Routes| {
+        [routes.free_5_turnpoints, routes.free_3_turnpoints].map(|route| route.unwrap().distance())
+    };
+    for (distance, expected) in distances(live).into_iter().zip(distances(expected)) {
+        assert_le!((distance - expected).abs(), TOLERANCE, "{name}");
+    }
 }
 
 /// Returns the distances in meters of the largest triangle and of the longest
@@ -565,46 +627,43 @@ fn closing_distances(optimizer: &mut ContestOptimizer) -> [f64; 2] {
 /// The expected routes come from a flight without altitude differences. The
 /// expected triangle is the one after a finish at the first fix, which permits
 /// all triangles. The expected leg is the straight line.
-#[test]
-#[ignore = "slow, runs in a separate CI job"]
-fn closing_routes_in_progress() {
-    glob!("flights/*.igc.gz", |path| {
-        let fixes = fixes(path);
-        let level = |fix: Fix| Fix::new(0, fix.latitude(), fix.longitude(), 0).unwrap();
-        let optimizer = || ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
-        let [mut live, mut without_projections] = [0; 2].map(|_| optimizer());
-        for (i, &fix) in fixes.iter().enumerate() {
-            live.push(fix).unwrap();
-            without_projections.push(fix).unwrap();
-            without_projections.solve();
-            let mut steps = 0..i % 30;
-            live.project_closing_while(|| steps.next().is_some());
-            if i % 2_000 != 1_999 && i != fixes.len() - 1 {
-                continue;
-            }
-
-            let mut scratch = optimizer();
-            let routes = RouteSet::TRIANGLE | RouteSet::STRAIGHT_LINE;
-            let mut complete = ContestOptimizer::new(routes);
-            for &fix in &fixes[..=i] {
-                scratch.push(fix).unwrap();
-                complete.push(level(fix)).unwrap();
-            }
-            let line = complete.solve().straight_line.unwrap().distance();
-            complete.push(level(fixes[0])).unwrap();
-            let triangle = complete.solve().triangle;
-            let expected = triangle.as_ref().map_or(0., Triangle::distance);
-            for optimizer in [&mut live, &mut scratch] {
-                let [perimeter, leg] = closing_distances(optimizer);
-                let difference = (perimeter - expected).abs();
-                assert_le!(difference, LARGE_TOLERANCE, "{path:?}: fix {i}");
-                assert_le!((leg - line).abs(), TOLERANCE, "{path:?}: fix {i}");
-            }
+fn closing_routes_in_progress(name: &str) {
+    let path = &flight_path(name, "igc.gz");
+    let fixes = fixes(path);
+    let level = |fix: Fix| Fix::new(0, fix.latitude(), fix.longitude(), 0).unwrap();
+    let optimizer = || ContestOptimizer::new(RouteSet::TRIANGLE | RouteSet::OUT_AND_RETURN);
+    let [mut live, mut without_projections] = [0; 2].map(|_| optimizer());
+    for (i, &fix) in fixes.iter().enumerate() {
+        live.push(fix).unwrap();
+        without_projections.push(fix).unwrap();
+        without_projections.solve();
+        let mut steps = 0..i % 30;
+        live.project_closing_while(|| steps.next().is_some());
+        if i % 2_000 != 1_999 && i != fixes.len() - 1 {
+            continue;
         }
-        let [live, expected] = [live.solve(), without_projections.solve()]
-            .map(|routes| routes.triangle.as_ref().map_or(0., Triangle::distance));
-        assert_le!((live - expected).abs(), LARGE_TOLERANCE, "{path:?}");
-    });
+
+        let mut scratch = optimizer();
+        let routes = RouteSet::TRIANGLE | RouteSet::STRAIGHT_LINE;
+        let mut complete = ContestOptimizer::new(routes);
+        for &fix in &fixes[..=i] {
+            scratch.push(fix).unwrap();
+            complete.push(level(fix)).unwrap();
+        }
+        let line = complete.solve().straight_line.unwrap().distance();
+        complete.push(level(fixes[0])).unwrap();
+        let triangle = complete.solve().triangle;
+        let expected = triangle.as_ref().map_or(0., Triangle::distance);
+        for optimizer in [&mut live, &mut scratch] {
+            let [perimeter, leg] = closing_distances(optimizer);
+            let difference = (perimeter - expected).abs();
+            assert_le!(difference, LARGE_TOLERANCE, "{path:?}: fix {i}");
+            assert_le!((leg - line).abs(), TOLERANCE, "{path:?}: fix {i}");
+        }
+    }
+    let [live, expected] = [live.solve(), without_projections.solve()]
+        .map(|routes| routes.triangle.as_ref().map_or(0., Triangle::distance));
+    assert_le!((live - expected).abs(), LARGE_TOLERANCE, "{path:?}");
 }
 
 fn has_personal_data(record: &Record) -> bool {
