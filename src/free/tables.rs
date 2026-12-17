@@ -4,9 +4,10 @@
 //! only if it needs them. A caller that needs them for the same ceilings again
 //! after each new fix can store them in a [`Table`].
 //!
-//! A table has one ceiling and the lengths of the longest valid prefixes to each
-//! fix. They depend only on the recorded fixes, so a table stays correct during
-//! the complete flight. A new fix only adds one entry.
+//! Each table has one ceiling. A [sparse] table finds valid prefixes on demand.
+//! A complete table stores the longest valid prefix lengths for each fix.
+//! Both depend only on the recorded fixes, so a new fix leaves all entries
+//! valid. The bounds below apply to the complete table.
 //!
 //! # Accuracy
 //!
@@ -21,10 +22,13 @@
 //!
 //! [distance bound]: crate::geodesic::max_distance()
 
+pub mod sparse;
+
 use super::{BOUND_PADDING, FreeDistance, PREFIX_LEGS, TRACK_PADDING, Trace};
 use crate::RouteSet;
 use crate::path::{MAX_LEGS, Path};
 use crate::span::Span;
+use sparse::Sparse;
 
 /// The number of stored tables.
 ///
@@ -99,6 +103,8 @@ impl Tables {
 /// The *entry* i belongs to the fix `first + i`. No fix before `first` is a
 /// valid start.
 pub struct Table {
+    /// The first complete entry replaces the sparse table for this ceiling.
+    sparse: Option<Box<Sparse>>,
     ceiling: i32,
     first: usize,
     len: usize,
@@ -155,6 +161,7 @@ impl LastLegs {
 impl Table {
     fn new(ceiling: i32, first: usize) -> Self {
         Self {
+            sparse: None,
             ceiling,
             first,
             len: 0,
@@ -162,6 +169,18 @@ impl Table {
             predecessors: [0; PREFIX_LEGS],
             last_use: 0,
         }
+    }
+
+    /// Returns the sparse table if a search can still use it.
+    ///
+    /// The first fix must be a valid start. Short flights can afford the
+    /// complete table. The upper limit keeps a row within 8,192 samples.
+    pub fn sparse(&mut self, fixes: usize) -> Option<&mut Sparse> {
+        if self.len > 0 || self.first != 0 || !(16_384..=65_536).contains(&fixes) {
+            return None;
+        }
+        let new = || Box::new(Sparse::new(self.ceiling));
+        Some(self.sparse.get_or_insert_with(new))
     }
 
     /// Returns the fix index of an entry.
@@ -200,6 +219,9 @@ impl Table {
     /// entries.
     pub fn push(&mut self, free: &mut FreeDistance, slope: f64) {
         let entry = self.len;
+        if entry == 0 {
+            self.sparse = None;
+        }
         let lengths = if free.selected.contains(RouteSet::FREE_5_TURNPOINTS) {
             self.longest_lengths(free, entry, [0, 1, 2, 3, 4])
         } else {

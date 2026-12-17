@@ -150,7 +150,7 @@ pub struct Rows {
 
 /// Upper bounds for the prefixes to the samples.
 #[derive(Default)]
-struct Row {
+pub struct Row {
     /// The number of fixes from one sample to the next.
     stride: usize,
     /// The first sample is the fix `first * stride`.
@@ -325,9 +325,19 @@ fn first_sample(trace: &Trace, earliest_start: usize, finish: usize, stride: usi
 }
 
 impl Row {
+    /// Bounds prefixes from the first fix with a start at or below `ceiling`
+    /// meters. Each sample represents an interval of eight fixes.
+    pub fn projection(ceiling: i32) -> Self {
+        Self {
+            stride: 8,
+            ceiling,
+            ..Self::default()
+        }
+    }
+
     /// Adds one sample, or returns `true` if the row already covers the fixes
     /// through the zero-based index `finish`.
-    fn prepare(&mut self, trace: &Trace, finish: usize) -> bool {
+    pub fn prepare(&mut self, trace: &Trace, finish: usize) -> bool {
         self.finish = finish;
         // The charge of a sample needs the complete interval after it.
         if self.fix(self.lengths.len() + 1) > finish {
@@ -356,7 +366,7 @@ impl Row {
 
     /// Returns the bound of [`Rows::upper_bound()`] in meters for paths to
     /// `goal` that start at or after the first sample.
-    fn upper_bound(&self, trace: &Trace, span: Span, legs: usize, goal: Position) -> f64 {
+    pub fn upper_bound(&self, trace: &Trace, span: Span, legs: usize, goal: Position) -> f64 {
         let stride = self.stride;
         let Some(left) = (span.start / stride).checked_sub(self.first) else {
             return f64::INFINITY;
@@ -561,9 +571,10 @@ fn deviation(trace: &Trace, left: usize, right: usize, fix: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Fix;
+    use crate::free::{FreeDistance, tables::sparse::Sparse};
     use crate::testing::{Rng, fix, traces};
-    use claims::assert_ge;
+    use crate::{Fix, RouteSet};
+    use claims::{assert_ge, assert_le};
 
     #[test]
     fn starts_inside_a_span_with_invalid_ends() {
@@ -612,6 +623,35 @@ mod tests {
             longest.push(lengths);
         }
         longest
+    }
+
+    #[test]
+    fn sparse_prefixes_match_the_longest_valid_paths() {
+        let ceiling = 1500;
+        for (name, mut fixes) in traces::scenarios(3, 70) {
+            let first = fixes[0];
+            fixes[0] = fix(first.latitude(), first.longitude(), ceiling);
+            let mut free = FreeDistance::new(RouteSet::FREE_5_TURNPOINTS);
+            for fix in fixes {
+                free.push(fix);
+            }
+            while !free.is_final() {
+                free.step();
+            }
+            let mut table = Sparse::new(ceiling);
+            let longest = longest_prefixes(&free.trace, ceiling);
+            for (end, lengths) in longest.iter().enumerate() {
+                while !table.row.prepare(&free.trace, end) {}
+                for (legs, &length) in lengths.iter().enumerate().skip(1) {
+                    let mut budget = usize::MAX;
+                    let path = table.path(&mut free, end, legs, 0., &mut budget).unwrap();
+                    assert_le!(free.trace.altitude(path.start()), ceiling, "{name}");
+                    assert!(path.fixes(legs).is_sorted(), "{name}");
+                    assert_eq!(path.fixes(legs).last(), Some(end), "{name}");
+                    assert_le!((path.length - length).abs(), 0.001 * legs as f64, "{name}");
+                }
+            }
+        }
     }
 
     /// Checks that no path with a valid start exceeds the bounds of the spans
