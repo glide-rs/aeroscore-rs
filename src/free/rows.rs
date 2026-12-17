@@ -55,6 +55,7 @@
 
 use super::trace::Trace;
 use super::{BOUND_PADDING, NO_CEILING};
+use crate::geodesic::Position;
 use crate::path::MAX_LEGS;
 use crate::span::Span;
 
@@ -245,14 +246,7 @@ impl Rows {
         });
         self.active = Some(active);
 
-        let row = &mut self.rows[active];
-        row.finish = finish;
-        // The charge of a sample needs the complete interval after it.
-        if row.fix(row.lengths.len() + 1) > finish {
-            return true;
-        }
-        row.push(trace);
-        false
+        self.rows[active].prepare(trace, finish)
     }
 
     /// Adds a row and returns its index.
@@ -289,8 +283,9 @@ impl Rows {
             return f64::INFINITY;
         };
         let first = row.fix(0);
+        let goal = trace.position(end);
         if first <= earliest_start {
-            return row.upper_bound(trace, span, legs, end);
+            return row.upper_bound(trace, span, legs, goal);
         }
         if span.start < first {
             return f64::INFINITY;
@@ -299,7 +294,7 @@ impl Rows {
         // the path becomes shorter by at most the track between the earliest
         // valid start and the sample.
         let shift = trace.track(earliest_start, first) + BOUND_PADDING;
-        row.upper_bound(trace, span, legs, end) + shift
+        row.upper_bound(trace, span, legs, goal) + shift
     }
 }
 
@@ -330,6 +325,18 @@ fn first_sample(trace: &Trace, earliest_start: usize, finish: usize, stride: usi
 }
 
 impl Row {
+    /// Adds one sample, or returns `true` if the row already covers the fixes
+    /// through the zero-based index `finish`.
+    fn prepare(&mut self, trace: &Trace, finish: usize) -> bool {
+        self.finish = finish;
+        // The charge of a sample needs the complete interval after it.
+        if self.fix(self.lengths.len() + 1) > finish {
+            return true;
+        }
+        self.push(trace);
+        false
+    }
+
     /// Takes the allocations of an old row.
     fn reuse(&mut self, old: &mut Self) {
         for (new, old) in [
@@ -347,15 +354,16 @@ impl Row {
         (self.first + sample) * self.stride
     }
 
-    /// Returns the bound of [`Rows::upper_bound()`] for paths that do not start
-    /// before the first sample.
-    fn upper_bound(&self, trace: &Trace, span: Span, legs: usize, end: usize) -> f64 {
+    /// Returns the bound of [`Rows::upper_bound()`] in meters for paths to
+    /// `goal` that start at or after the first sample.
+    fn upper_bound(&self, trace: &Trace, span: Span, legs: usize, goal: Position) -> f64 {
         let stride = self.stride;
         let Some(left) = (span.start / stride).checked_sub(self.first) else {
             return f64::INFINITY;
         };
-        let via =
-            |sample: usize| self.lengths[sample][legs] + trace.max_distance(self.fix(sample), end);
+        let via = |sample: usize| {
+            self.lengths[sample][legs] + trace.position(self.fix(sample)).max_distance(goal)
+        };
 
         if span.len > stride {
             let right = left + span.len / stride;
@@ -385,7 +393,7 @@ impl Row {
         };
         let last = span.last();
         let track = trace.track(self.fix(self.lengths.len() - 1), last);
-        lengths[legs] + track + trace.max_distance(last, end) + BOUND_PADDING
+        lengths[legs] + track + trace.position(last).max_distance(goal) + BOUND_PADDING
     }
 
     /// Adds the next sample and calculates its upper bounds.
