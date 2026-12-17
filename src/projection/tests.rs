@@ -129,12 +129,21 @@ fn assert_valid(routes: &ProjectedRoutes, fixes: &[Fix], real: [f64; 2], name: &
 /// fixes on the way home.
 #[track_caller]
 fn assert_longest(routes: &ProjectedRoutes, fixes: &[Fix], name: &str) {
-    assert_valid(routes, fixes, real_distances(fixes), name);
+    assert_longest_with_real(routes, fixes, real_distances(fixes), name);
+}
+
+/// Does the same as [`assert_longest()`] with known distances of the real
+/// routes.
+#[track_caller]
+fn assert_longest_with_real(routes: &ProjectedRoutes, fixes: &[Fix], real: [f64; 2], name: &str) {
+    assert_valid(routes, fixes, real, name);
 
     let last = fixes[fixes.len() - 1];
     let path = GlidePath::new(&Ellipsoid::wgs84(), last, routes.glide());
     let finishes = finishes(&path, last, routes.glide());
     let expected = real_distances(&[fixes, &finishes].concat());
+    // Both routes often have the same finish.
+    let mut with_finish: Option<(Fix, [f64; 2])> = None;
     for (i, route) in projected(routes).into_iter().enumerate() {
         assert_ge!(route.distance(), expected[i] - TOLERANCE, "{name}");
 
@@ -145,8 +154,12 @@ fn assert_longest(routes: &ProjectedRoutes, fixes: &[Fix], name: &str) {
                 finish.longitude(),
                 finish.altitude(),
             );
-            let longest = real_distances(&[fixes, &[finish.unwrap()]].concat())[i];
-            assert_le!(route.distance(), longest + REAL_TOLERANCE, "{name}");
+            let finish = finish.unwrap();
+            let (_, longest) = with_finish
+                .filter(|(known, _)| *known == finish)
+                .unwrap_or_else(|| (finish, real_distances(&[fixes, &[finish]].concat())));
+            with_finish = Some((finish, longest));
+            assert_le!(route.distance(), longest[i] + REAL_TOLERANCE, "{name}");
         }
     }
 }
@@ -461,11 +474,12 @@ fn more_ceilings_than_tables() {
     for (i, &fix) in fixes.iter().enumerate() {
         optimizer.push(fix).unwrap();
         if i % 250 == 249 {
+            let real = real_distances(&fixes[..=i]);
             for arrival_altitude in (110..3_500).step_by(110) {
                 let glide = FinalGlide::new(47., 8., arrival_altitude, 30.).unwrap();
                 let routes = optimizer.project(glide);
                 if arrival_altitude % 550 == 0 {
-                    assert_longest(&routes, &fixes[..=i], "wave");
+                    assert_longest_with_real(&routes, &fixes[..=i], real, "wave");
                 }
             }
         }
