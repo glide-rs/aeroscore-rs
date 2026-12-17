@@ -32,8 +32,10 @@
 //! 1. For each level, look for the last turnpoint of a longer route with the
 //!    prefixes without a ceiling. Most levels cannot have one, or the route that
 //!    this step finds is already valid.
-//! 2. Otherwise, complete the table for the ceiling of the level, and look for
-//!    the last turnpoint with its prefixes.
+//! 2. Otherwise, look for the last turnpoint with the valid prefixes for this
+//!    ceiling. For a finish at home, a [sparse table](super::tables::sparse)
+//!    can find these prefixes on demand. A complete table finds them for all
+//!    fixes.
 //! 3. For each longer route, [choose the start and the
 //!    finish](Search::improve_start()) again for the same turnpoints. A lower
 //!    start permits a finish that is closer to home. This finds most of the
@@ -58,10 +60,12 @@
 //!   can be 0.41 m longer than the path. The route is thus at most 0.87 m
 //!   shorter than L.
 //!
-//! The [`tables`](super::tables) module explains the errors of the tables. The
-//! two cases are independent of earlier searches, so the errors do not add up
-//! during a flight.
+//! These bounds use the errors of a [complete table](super::tables). A sparse
+//! table can lose at most 0.005 m over five legs and returns the exact length
+//! of its path. Both searches compare against actual routes, so the errors do
+//! not add up when the search switches tables or a new fix arrives.
 
+use super::tables::sparse::{FullTable, Sparse};
 use super::tables::{Table, Tables};
 use super::{BOUND_PADDING, FreeDistance, TRACK_PADDING, Trace, Turnpoints};
 use crate::geodesic::{FAR_SLOPE, NEAR_LIMIT, Position};
@@ -84,6 +88,11 @@ const SEARCH_TOLERANCE: f64 = 0.35;
 
 /// The possible gain in meters that the search for a better start ignores.
 const START_TOLERANCE: f64 = 0.5;
+
+/// Switch to a complete table if many spans survive the bounds.
+const SPANS_PER_LEVEL: usize = 1 << 21;
+/// Limit the work between two calls of the caller's interruption check.
+const SPANS_PER_STEP: usize = 1 << 15;
 
 /// Finds the longest projected routes with at most five and at most three
 /// turnpoints.
@@ -133,6 +142,10 @@ struct Level {
     goal: Position,
     /// The numbers of turnpoints that need a search in the table.
     undecided: Vec<Turnpoints>,
+    /// Unexamined last turnpoints for the first route in `undecided`.
+    spans: Vec<Span>,
+    /// Number of spans the sparse search can still examine at this level.
+    remaining: usize,
 }
 
 /// A route that finishes on the way home.
@@ -323,8 +336,23 @@ impl Projection {
                     search.task = Task::SearchTable(Level { undecided, ..level });
                 }
             }
-            Task::SearchTable(level) => {
+            Task::SearchTable(mut level) => {
                 let table = self.tables.prepare(level.ceiling(), level.earliest_start);
+                // Before home, choosing a different prefix can hide a better
+                // finish between levels. Keep the complete search there.
+                // The row and the glide must also use the same slope limit.
+                if level.finish.distance == search.path.length()
+                    && free.trace.slope() == self.slope
+                    && let Some(sparse) = table.sparse(search.fixes)
+                    && search.search_sparse(free, &mut level, sparse).is_ok()
+                {
+                    search.task = if level.undecided.is_empty() {
+                        Task::NextLevel(Some(level.altitude))
+                    } else {
+                        Task::SearchTable(level)
+                    };
+                    return;
+                }
                 if table.fix(table.len()) < search.fixes {
                     table.push(free, self.slope);
                     search.task = Task::SearchTable(level);
@@ -392,6 +420,8 @@ impl Search {
             finish,
             goal: Position::from(&finish.fix),
             undecided: Vec::new(),
+            spans: Vec::new(),
+            remaining: SPANS_PER_LEVEL,
         })
     }
 
@@ -496,6 +526,59 @@ impl Search {
         if self.offer(free, turnpoints, path, Some(finish)) {
             self.improve_start(free, turnpoints);
         }
+    }
+
+    /// Adds one sample or checks at most one candidate for the last turnpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FullTable`] when the sparse search reaches a limit. The
+    /// complete table then searches all remaining routes from the beginning.
+    fn search_sparse(
+        &mut self,
+        free: &mut FreeDistance,
+        level: &mut Level,
+        table: &mut Sparse,
+    ) -> Result<(), FullTable> {
+        if !table.row.prepare(&free.trace, self.fixes - 1) {
+            return Ok(());
+        }
+        let turnpoints = level.undecided[0];
+        let legs = turnpoints.legs() - 1;
+        if level.spans.is_empty() {
+            // Visit the latest fixes first, as in the complete table.
+            level.spans.extend(Span::cover(self.fixes));
+            level.spans.reverse();
+        }
+        let limit = self.known_length(free, turnpoints) + SEARCH_TOLERANCE;
+        let budget = level.remaining.min(SPANS_PER_STEP);
+        let mut remaining = budget;
+        while let Some(span) = level.spans.pop() {
+            remaining = remaining.checked_sub(1).ok_or(FullTable)?;
+            let bound = table.row.upper_bound(&free.trace, span, legs, level.goal);
+            if bound <= limit {
+                continue;
+            }
+            if span.len > 1 {
+                level.spans.extend(span.halves());
+                continue;
+            }
+            let end = span.start;
+            let last = free.trace.position(end).max_distance(level.goal);
+            if free.path_length(end, legs) + last <= limit {
+                continue;
+            }
+            let path = table.path(free, end, legs, limit - last, &mut remaining)?;
+            if path.length + last > limit {
+                self.offer_with_best_start(free, turnpoints, path, level.finish);
+            }
+            break;
+        }
+        level.remaining -= budget - remaining;
+        if level.spans.is_empty() {
+            level.undecided.remove(0);
+        }
+        Ok(())
     }
 
     /// Looks for a longer route in a span of last turnpoints, with the prefixes
@@ -657,6 +740,42 @@ mod tests {
     use crate::testing::fix;
 
     #[test]
+    fn complete_table_before_home_or_after_exhausting_the_budget() {
+        let mut free = FreeDistance::new(RouteSet::FREE_3_TURNPOINTS);
+        for _ in 0..16_384 {
+            free.push(fix(0., 0., 300));
+        }
+        while !free.is_final() {
+            free.step();
+        }
+        for arrival in [200, 300] {
+            let mut projection = Projection::default();
+            let glide = FinalGlide::new(0., 1., arrival, 40.).unwrap();
+            projection.prepare(&free, glide);
+            let search = projection.search.as_mut().unwrap();
+            let mut level = search.next_level(&free, None).unwrap();
+            let ceiling = level.ceiling();
+            level.undecided.push(Turnpoints::Three);
+            if arrival == 300 {
+                level.remaining = 0;
+            }
+            search.task = Task::SearchTable(level);
+
+            // Before home the first step adds an entry. At home the search
+            // prepares the row before it runs out of spans.
+            projection.step(&mut free);
+            let entries = projection.tables.prepare(ceiling, 0).len();
+            assert_eq!(entries, usize::from(arrival == 200));
+            while !projection.is_final() {
+                projection.step(&mut free);
+            }
+            let table = projection.tables.prepare(ceiling, 0);
+            assert_eq!(table.len(), free.trace.len());
+            assert!(table.sparse(free.trace.len()).is_none());
+        }
+    }
+
+    #[test]
     fn shared_bound_keeps_spans_that_can_improve_only_one_route() {
         let mut free = FreeDistance::new(RouteSet::FREE_3_TURNPOINTS | RouteSet::FREE_5_TURNPOINTS);
         for i in 0..6 {
@@ -675,6 +794,8 @@ mod tests {
             },
             goal: Position::from(&home),
             undecided: Vec::new(),
+            spans: Vec::new(),
+            remaining: SPANS_PER_LEVEL,
         };
         for span in [Span { start: 5, len: 1 }, Span { start: 4, len: 2 }] {
             let possible = |three, five| {

@@ -295,6 +295,41 @@ fn project_while_continues_the_same_plan() {
     assert_matches!(optimizer.project_while(glide, || false), Solution::Final(_));
 }
 
+/// The longest path starts too high. The next fix permits a finish at 300 m.
+#[test]
+fn interrupted_search_for_a_lower_start() {
+    let mut fixes = vec![fix(0., 0., 300); 16_384];
+    fixes.extend([
+        fix(0., -2., 1800),
+        fix(0., -1.9, 1300),
+        fix(0., 2., 1500),
+        fix(0., -1., 1500),
+        fix(0., 2., 1500),
+        fix(0., -1., 1500),
+        fix(0., 2., 400),
+    ]);
+    let mut live = optimizer(&fixes);
+    live.solve();
+    // At 400 m the only finish is at home. Lower plans also need the
+    // same ceiling for an intermediate finish.
+    for (altitude, max_steps) in [(400, 3000), (300, 20_000), (200, 20_000), (300, 100)] {
+        let glide = FinalGlide::new(0., -2., altitude, 40.).unwrap();
+        let mut calls = 0;
+        let routes = loop {
+            let mut steps = 0..200;
+            let solution = live.project_while(glide, || {
+                calls += 1;
+                assert_le!(calls, max_steps);
+                steps.next().is_some()
+            });
+            if let Solution::Final(routes) = solution {
+                break routes;
+            }
+        };
+        assert_longest(&routes, &fixes, "lower start");
+    }
+}
+
 /// The start is 1,000 m above the last fix, so the finish cannot be lower.
 ///
 /// The best finish is the point where the descent starts, or directly after it.

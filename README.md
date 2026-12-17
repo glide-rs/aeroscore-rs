@@ -172,8 +172,12 @@ apply the 1000 m limit to this line due to a bug. The next one is 1.4 km for a
 flight of 992 km. Our route is longer there, because WeGlide selected its
 route in a flat projection.
 
-The projection of the free distance is less exact. It can sometimes be some
-kilometers shorter than the best possible route.
+For the projected free distance, the 1 m limit applies to finishes at home
+and to finishes on the way home at altitudes that are multiples of 100 m.
+If the glider arrives above the planned altitude, this comparison rounds the
+altitude at home down to a multiple of 100 m. `project()` also checks some
+finishes between these altitudes. It can still miss a route that is several
+kilometers longer.
 
 
 Performance
@@ -185,19 +189,19 @@ selected. For each calculation, we used the median time of five runs.
 
 | Calculation | | Apple M2 Pro | Galaxy S23 |
 | --- | --- | --: | --: |
-| Complete flight | median | 0.34 s | 0.47 s |
-| | slowest | 1.83 s | 2.38 s |
-| New fix | median | 0.021 ms | 0.026 ms |
-| | p99 | 0.53 ms | 0.65 ms |
-| | slowest | 21 ms | 37 ms |
-| `project()` | median | 0.014 ms | 0.017 ms |
-| | p99 | 0.055 ms | 0.080 ms |
-| | slowest | 309 ms | 459 ms |
+| Complete flight | median | 0.34 s | 0.50 s |
+| | slowest | 1.77 s | 3.67 s |
+| New fix | median | 0.021 ms | 0.027 ms |
+| | p99 | 0.52 ms | 0.70 ms |
+| | slowest | 21 ms | 40 ms |
+| `project()` | median | 0.014 ms | 0.018 ms |
+| | p99 | 0.053 ms | 0.086 ms |
+| | slowest | 59 ms | 100 ms |
 | `project_closing()` | median | 0.013 ms | 0.018 ms |
-| | p99 | 0.054 ms | 0.070 ms |
-| | slowest | 2.1 ms | 3.2 ms |
+| | p99 | 0.053 ms | 0.073 ms |
+| | slowest | 2.2 ms | 3.2 ms |
 | Peak heap usage | median | 29.9 MB | 29.9 MB |
-| | largest | 85.8 MB | 85.8 MB |
+| | largest | 86.7 MB | 86.7 MB |
 
 For a complete flight, there is one calculation after the last fix. The other
 three calculations ran after each of the 300,015 fixes. The p99 value means that

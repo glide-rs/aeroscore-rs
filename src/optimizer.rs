@@ -301,12 +301,14 @@ impl ContestOptimizer {
     /// The result for the same fixes can thus depend on earlier projections,
     /// because each search begins with the turnpoints of the previous one.
     ///
-    /// A projection after each fix of a recorded flight of 10 hours needs 1 to
-    /// 12 seconds in total on a desktop computer. Most single ones need
-    /// approximately 0.1 ms, but some need 300 ms. The first projection of a long
-    /// flight can need a second. The projections add at most 35 MB for a flight
-    /// with 54,000 fixes, and usually less than 15 MB. An optimizer without
-    /// projections needs no additional time or memory.
+    /// Most calls after a new fix take less than 0.1 ms on a desktop computer.
+    /// A change in the altitude at home can change which starts are valid.
+    /// The optimizer may then have to search the whole flight again. Use
+    /// [`project_while()`](Self::project_while) to limit the time for one call.
+    ///
+    /// The projections add at most 35 MB for a flight with 54,000 fixes, and
+    /// usually less than 15 MB. An optimizer without projections needs no
+    /// additional time or memory.
     ///
     /// # Examples
     ///
