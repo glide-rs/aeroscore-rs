@@ -49,3 +49,21 @@ jobs:
 
       - run: cargo fetch --locked
       - run: cargo test --test recorded_flights -- --ignored
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `RUSTUP_TOOLCHAIN` takes precedence over `rust-toolchain.toml`
+      - name: Read `rust-version` from `Cargo.toml`
+        run: |
+          msrv=$(grep --only-matching --perl-regexp '^rust-version = "\K[^"]+' Cargo.toml)
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo check --locked
