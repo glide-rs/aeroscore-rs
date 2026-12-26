@@ -32,7 +32,7 @@ pub fn fixes(path: &Path) -> Vec<Fix> {
             _ => None,
         })
         .collect();
-    let has_pressure_altitude = fixes.iter().any(|(_, fix)| fix.pressure_altitude != 0);
+    let has_pressure_altitude = fixes.iter().any(|(_, fix)| fix.pressure_altitude != 0.);
     fixes
         .into_iter()
         .map(|(time, fix)| {
@@ -41,7 +41,7 @@ pub fn fixes(path: &Path) -> Vec<Fix> {
             } else {
                 fix.gnss_altitude
             };
-            Fix::new(time, fix.lat(), fix.lon(), altitude.into()).unwrap()
+            Fix::new(time, fix.lat(), fix.lon(), altitude as i32).unwrap()
         })
         .collect()
 }

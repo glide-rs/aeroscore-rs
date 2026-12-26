@@ -32,7 +32,7 @@ pub fn parse_fixes(path: &Path, content: Vec<u8>) -> Result<Vec<Fix>, Box<dyn Er
 
     // All fixes must use the same altitude source. Loggers without a pressure
     // sensor write zeros for the pressure altitude.
-    let has_pressure_altitude = records.iter().any(|(_, fix)| fix.pressure_altitude != 0);
+    let has_pressure_altitude = records.iter().any(|(_, fix)| fix.pressure_altitude != 0.);
 
     let fixes = records.into_iter().map(|(time, fix)| {
         let time = time.as_second().try_into()?;
@@ -41,7 +41,7 @@ pub fn parse_fixes(path: &Path, content: Vec<u8>) -> Result<Vec<Fix>, Box<dyn Er
         } else {
             fix.gnss_altitude
         };
-        Ok(Fix::new(time, fix.lat(), fix.lon(), altitude.into())?)
+        Ok(Fix::new(time, fix.lat(), fix.lon(), altitude as i32)?)
     });
     fixes.collect()
 }
