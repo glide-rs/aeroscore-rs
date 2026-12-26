@@ -15,7 +15,7 @@ aeroscore = { path = ".." }
 anstream = "=1.0.1"
 flate2 = "=1.1.11"
 geographiclib-rs = { version = "0.2.7", default-features = false }
-igcfile = { version = "=0.1.0", features = ["jiff"] }
+igcfile = { version = "=0.2.0", features = ["jiff"] }
 jiff = "=1.1.1"
 js-sys = "=0.3.107"
 serde_json = "=1.0.157"
