@@ -449,9 +449,9 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "igcfile"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2e3d5efffe22a17aa93bdb7626d040b77d8617a77ec6eca117633e08661257d"
+checksum = "133f0babc48dd169371e68f9eaa8fcae58b3ca42c7ff247f0adc2d807f7e28f4"
 dependencies = [
  "bytes",
  "jiff",

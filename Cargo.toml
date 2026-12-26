@@ -24,7 +24,7 @@ anstyle = "=1.0.15"
 claims = "=0.8.0"
 criterion = "=0.8.2"
 flate2 = "=1.1.11"
-igcfile = { version = "=0.1.0", features = ["jiff"] }
+igcfile = { version = "=0.2.0", features = ["jiff"] }
 insta = { version = "=1.49.0", features = ["glob"] }
 jiff = { version = "=1.1.1", features = ["serde"] }
 serde = { version = "=1.0.230", features = ["derive"] }
