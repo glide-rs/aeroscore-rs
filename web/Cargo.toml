@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 aeroscore = { path = ".." }
 anstream = "=1.0.1"
-flate2 = "=1.1.11"
+flate2 = "=1.2.0"
 geographiclib-rs = { version = "0.2.7", default-features = false }
 igcfile = { version = "=0.2.0", features = ["jiff"] }
 jiff = "=1.1.1"
